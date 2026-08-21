@@ -19,9 +19,9 @@ type AiProviderStatus = {
 interface Window {
   vib?: {
     openSvg: () => Promise<{ filePath: string; content: string } | null>
-    openJson: (payload?: { title?: string }) => Promise<{ filePath: string; content: string } | null>
+    openJson: (payload?: { title?: string; buttonLabel?: string }) => Promise<{ filePath: string; content: string } | null>
     saveSvg: (payload: { content: string; defaultPath?: string }) => Promise<string | null>
-    saveJson: (payload: { content: string; defaultPath?: string; title?: string }) => Promise<string | null>
+    saveJson: (payload: { content: string; defaultPath?: string; title?: string; buttonLabel?: string }) => Promise<string | null>
     replayR: (payload: {
       sourceSvgPath: string
       intent: import('./lib/visualIntent').VisualIntentDocument

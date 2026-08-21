@@ -237,6 +237,7 @@ ipcMain.handle('file:save-svg', async (_event, payload) => {
 ipcMain.handle('file:save-json', async (_event, payload) => {
   const result = await dialog.showSaveDialog({
     title: payload?.title || '保存调整记录',
+    buttonLabel: payload?.buttonLabel || '保存',
     defaultPath: payload.defaultPath || 'visual-intent.json',
     filters: [{ name: 'JSON', extensions: ['json'] }],
   })
@@ -248,6 +249,7 @@ ipcMain.handle('file:save-json', async (_event, payload) => {
 ipcMain.handle('file:open-json', async (_event, payload = {}) => {
   const result = await dialog.showOpenDialog({
     title: payload?.title || '打开调整记录',
+    buttonLabel: payload?.buttonLabel || '打开',
     filters: [{ name: 'JSON', extensions: ['json'] }],
     properties: ['openFile'],
   })

@@ -179,7 +179,7 @@ export default function App() {
 
   async function openIntent() {
     if (!window.vib) return
-    const result = await window.vib.openJson({ title: '载入之前保存的调整记录' })
+    const result = await window.vib.openJson({ title: '载入之前保存的调整记录', buttonLabel: '载入调整' })
     if (!result) return
     const loaded = JSON.parse(result.content) as VisualIntentDocument
     if (loaded.schema !== 'visual-intent/v0.1') throw new Error('不支持的 Visual Intent schema')
@@ -211,13 +211,14 @@ export default function App() {
       content: JSON.stringify(template, null, 2),
       defaultPath: `${name}.vib-template.json`,
       title: '保存版式模板（可在保存窗口里改文件名）',
+      buttonLabel: '保存版式',
     })
     if (saved) notify(`版式模板已保存：${saved}`)
   }
 
   async function openTemplate() {
     if (!window.vib) return
-    const result = await window.vib.openJson({ title: '选择一个版式模板' })
+    const result = await window.vib.openJson({ title: '选择一个版式模板', buttonLabel: '套用这个版式' })
     if (!result) return
     const template = JSON.parse(result.content) as VisualIntentTemplate
     if (template.schema !== 'visual-intent-template/v0.1') throw new Error('不支持的 Visual Intent Template schema')
@@ -225,13 +226,13 @@ export default function App() {
     const before = selectedMatrices(objects, beforeIds)
     const applied = applyTemplate(objects, template)
     const lines = [
-      `模板：${applied.report.templateName}`,
-      `matched: ${applied.report.matched}`,
-      `unmatched: ${applied.report.unmatched.length}`,
-      `ambiguous: ${applied.report.ambiguous.length}`,
+      `版式：${applied.report.templateName}`,
+      `已匹配对象：${applied.report.matched}`,
+      `未匹配对象：${applied.report.unmatched.length}`,
+      `匹配不确定：${applied.report.ambiguous.length}`,
       `将修改：${applied.report.copied.map((item) => item.objectId).join(', ') || 'none'}`,
     ]
-    if (!window.confirm(`${lines.join('\n')}\n\n确认只应用 layout，不复制源内容/颜色/文本？`)) return
+    if (!window.confirm(`${lines.join('\n')}\n\n确认只套用位置、大小和组合关系，不替换当前图的数据、颜色和文字内容？`)) return
     issueCommand({ type: 'apply-intent', objects: applied.objects })
     const changedIds = applied.report.copied.map((item) => item.objectId)
     addEdit({
@@ -369,7 +370,7 @@ export default function App() {
             </label>
             <div className="provider-status">
               <strong>{activeAi?.configured ? '已配置' : '未配置'}</strong>
-              <span>{activeAi?.model || 'model 未知'}</span>
+              <span>{activeAi?.model || '模型未知'}</span>
             </div>
             <button onClick={testAiConnection} disabled={asking || !activeAi?.configured}>测试连接</button>
           </div>
