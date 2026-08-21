@@ -13,7 +13,9 @@ import {
   Group,
   Lock,
   Maximize2,
-  MousePointer2,
+  Focus,
+  PanelLeft,
+  PanelRight,
   Save,
   Sparkles,
   Ungroup,
@@ -26,6 +28,7 @@ import VisualCanvas from './components/VisualCanvas'
 import type { CanvasCommand } from './components/VisualCanvas'
 import type { Bounds, IntentEdit, IntentObject, VisualIntentDocument, VisualIntentTemplate } from './lib/visualIntent'
 import { applyTemplate, createEmptyIntent, createTemplate, matrixToString, selectedMatrices } from './lib/visualIntent'
+import logoUrl from '../logo.jpg'
 
 const DEMO_SVG = `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640">
@@ -63,6 +66,9 @@ export default function App() {
   ])
   const [prompt, setPrompt] = useState('')
   const [asking, setAsking] = useState(false)
+  const [aiOpen, setAiOpen] = useState(true)
+  const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [focusMode, setFocusMode] = useState(false)
   const selectedObjects = useMemo(() => objects.filter((object) => selectedIds.includes(object.id)), [objects, selectedIds])
 
   useEffect(() => {
@@ -76,6 +82,24 @@ export default function App() {
   useEffect(() => {
     setIntent((current) => ({ ...current, objects }))
   }, [objects])
+
+  useEffect(() => {
+    function handleViewShortcut(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName
+      if (target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (event.key === 'Escape' && focusMode) {
+        setFocusMode(false)
+        return
+      }
+      if (event.key.toLowerCase() === 'h') {
+        setFocusMode((value) => !value)
+        event.preventDefault()
+      }
+    }
+    window.addEventListener('keydown', handleViewShortcut)
+    return () => window.removeEventListener('keydown', handleViewShortcut)
+  }, [focusMode])
 
   async function openSvg() {
     if (!window.vib) return
@@ -234,10 +258,10 @@ export default function App() {
   const activeAi = aiStatus.find((provider) => provider.provider === aiProvider)
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${focusMode ? ' focus-mode' : ''}`}>
       <header className="topbar">
         <div className="brand">
-          <div className="brand-mark"><MousePointer2 size={17} /></div>
+          <div className="brand-mark"><img src={logoUrl} alt="Visual Intent Bridge logo" /></div>
           <div><strong>Visual Intent Bridge</strong><span>v0.1 prototype</span></div>
         </div>
         <div className="toolbar">
@@ -253,11 +277,15 @@ export default function App() {
           <span className="zoom-readout">{Math.round(zoom * 100)}%</span>
           <button title="放大" aria-label="放大" onClick={() => setZoom((v) => Math.min(3, v + 0.1))}><ZoomIn size={16} /></button>
           <button title="适合窗口" aria-label="适合窗口" onClick={() => setFitSignal((value) => value + 1)}><Maximize2 size={16} /></button>
+          <span className="toolbar-separator" />
+          <button className={aiOpen ? 'view-toggle active' : 'view-toggle'} title="切换 AI 面板" aria-label="切换 AI 面板" onClick={() => setAiOpen((value) => !value)}><PanelLeft size={16} /> AI</button>
+          <button className={inspectorOpen ? 'view-toggle active' : 'view-toggle'} title="切换属性面板" aria-label="切换属性面板" onClick={() => setInspectorOpen((value) => !value)}><PanelRight size={16} /> 属性</button>
+          <button className="view-toggle" title="专注模式（H）" aria-label="专注模式" onClick={() => setFocusMode(true)}><Focus size={16} /> 专注</button>
         </div>
       </header>
 
-      <main className="workspace-grid">
-        <aside className="ai-panel">
+      <main className={`workspace-grid${!aiOpen || focusMode ? ' ai-collapsed' : ''}${!inspectorOpen || focusMode ? ' inspector-collapsed' : ''}`}>
+        <aside className={`ai-panel${!aiOpen || focusMode ? ' panel-hidden' : ''}`}>
           <div className="panel-heading"><Bot size={17} /><span>AI 协作</span></div>
           <div className="ai-provider-box">
             <label>
@@ -308,7 +336,7 @@ export default function App() {
           />
         </section>
 
-        <aside className="inspector-panel">
+        <aside className={`inspector-panel${!inspectorOpen || focusMode ? ' panel-hidden' : ''}`}>
           <div className="panel-heading"><Braces size={17} /><span>Visual Intent</span></div>
           <section className="inspector-section">
             <div className="section-title">位置 / 大小</div>
@@ -411,6 +439,7 @@ export default function App() {
           </section>
         </aside>
       </main>
+      {focusMode && <button className="focus-exit" onClick={() => setFocusMode(false)} title="退出专注模式（H / Esc）">H / Esc　退出专注</button>}
     </div>
   )
 }

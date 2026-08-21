@@ -15,6 +15,7 @@ function createWindow() {
     minHeight: 720,
     backgroundColor: '#f5f5f5',
     title: 'Visual Intent Bridge',
+    icon: path.join(PROJECT_ROOT, 'logo.jpg'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
