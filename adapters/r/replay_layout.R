@@ -88,6 +88,56 @@ apply_style <- function(node, style) {
   invisible(NULL)
 }
 
+circle_path <- function(bounds) {
+  width <- as.numeric(bounds$width %||% 1)
+  height <- as.numeric(bounds$height %||% 1)
+  x <- as.numeric(bounds$x %||% 0)
+  y <- as.numeric(bounds$y %||% 0)
+  radius <- max(0.5, min(width, height) / 2)
+  cx <- x + width / 2
+  cy <- y + height / 2
+  paste(
+    "M", fmt_num(cx - radius), fmt_num(cy),
+    "A", fmt_num(radius), fmt_num(radius), "0 1 0", fmt_num(cx + radius), fmt_num(cy),
+    "A", fmt_num(radius), fmt_num(radius), "0 1 0", fmt_num(cx - radius), fmt_num(cy), "Z"
+  )
+}
+
+apply_geometry <- function(node, geometry, bounds) {
+  if (is.null(geometry) || is.null(geometry$type) || geometry$type != "circle") return(invisible(FALSE))
+  node_name <- tolower(xml_name(node))
+  candidates <- list()
+  if (node_name %in% c("path", "rect")) {
+    candidates <- list(node)
+  } else {
+    descendants <- xml_find_all(node, ".//*[local-name()='path' or local-name()='rect']")
+    if (length(descendants) == 1) candidates <- list(descendants[[1]])
+  }
+  if (length(candidates) != 1) return(invisible(FALSE))
+  shape <- candidates[[1]]
+  shape_name <- tolower(xml_name(shape))
+  width <- as.numeric(bounds$width %||% 1)
+  height <- as.numeric(bounds$height %||% 1)
+  x <- as.numeric(bounds$x %||% 0)
+  y <- as.numeric(bounds$y %||% 0)
+  size <- max(1, min(width, height))
+  radius <- size / 2
+  cx <- x + width / 2
+  cy <- y + height / 2
+  if (shape_name == "rect") {
+    xml_attr(shape, "x") <- fmt_num(cx - radius)
+    xml_attr(shape, "y") <- fmt_num(cy - radius)
+    xml_attr(shape, "width") <- fmt_num(size)
+    xml_attr(shape, "height") <- fmt_num(size)
+    xml_attr(shape, "rx") <- fmt_num(radius)
+    xml_attr(shape, "ry") <- fmt_num(radius)
+  } else if (shape_name == "path") {
+    xml_attr(shape, "d") <- circle_path(bounds)
+  }
+  xml_attr(shape, "data-vib-geometry") <- "circle"
+  invisible(TRUE)
+}
+
 apply_layout <- function(node, object) {
   if (is.null(node)) return(FALSE)
   if (!is.null(object$matrix) && !is_identity(object$matrix)) {
@@ -102,6 +152,7 @@ apply_layout <- function(node, object) {
   if (isTRUE(object$hidden)) xml_attr(node, "display") <- "none"
   if (isTRUE(object$locked)) xml_attr(node, "data-vib-locked") <- "true"
   if (!is.null(object$groupId)) xml_attr(node, "data-vib-group") <- object$groupId
+  apply_geometry(node, object$geometry, object$bounds)
   apply_style(node, object$style)
   xml_attr(node, "data-vib-object") <- object$id %||% ""
   TRUE

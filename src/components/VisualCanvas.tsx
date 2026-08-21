@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Bounds, IntentEdit, IntentObject, Matrix6, ObjectStyle, VisualIntentDocument } from '../lib/visualIntent'
-import { createEdit, identityMatrix, matrixToString, selectedMatrices } from '../lib/visualIntent'
+import type { Bounds, GeometryOverride, IntentEdit, IntentObject, Matrix6, ObjectStyle, VisualIntentDocument } from '../lib/visualIntent'
+import { applyIntentSnapshot, createEdit, identityMatrix, matrixToString, selectedMatrices } from '../lib/visualIntent'
+import { identityForNode } from '../lib/svgIdentity'
 
 export type CanvasCommand =
   | { id: number; type: 'align'; kind: 'left' | 'right' | 'top' | 'bottom' | 'cx' | 'cy' }
@@ -10,6 +11,14 @@ export type CanvasCommand =
   | { id: number; type: 'style'; patch: StylePatch; reset?: boolean }
   | { id: number; type: 'set-bounds'; bounds: Partial<Bounds>; keepRatio: boolean }
   | { id: number; type: 'apply-intent'; objects: IntentObject[] }
+  | { id: number; type: 'ai-actions'; actions: AiCanvasAction[]; targetIds?: string[] }
+
+export type AiCanvasAction =
+  | { type: 'move'; dx: number; dy: number }
+  | { type: 'resize'; x?: number; y?: number; width?: number; height?: number; keepRatio?: boolean }
+  | { type: 'style'; patch: StylePatch }
+  | { type: 'shape'; shape: 'circle' }
+  | { type: 'group' | 'ungroup' | 'hide' | 'show' | 'lock' | 'unlock' }
 
 export type StylePatch = { [K in keyof ObjectStyle]?: ObjectStyle[K] | null }
 
@@ -108,6 +117,7 @@ function parseAndWrap(svgText: string) {
     const wrapper = doc.createElementNS(NS, 'g')
     const objectId = `obj-${i}`
     const label = classify(node, i)
+    const identity = identityForNode(node, i)
     wrapper.setAttribute('data-vib-object', objectId)
     wrapper.setAttribute('data-vib-label', label)
     wrapper.setAttribute('class', 'vib-object')
@@ -129,6 +139,8 @@ function parseAndWrap(svgText: string) {
       hidden: false,
       locked: isBackground,
       bounds: { x: 0, y: 0, width: 0, height: 0 },
+      identityKeys: identity.identityKeys,
+      semanticRole: identity.semanticRole,
     })
   })
 
@@ -144,7 +156,71 @@ function cloneSnapshot(objects: IntentObject[]): Snapshot {
     matrix: { ...object.matrix },
     bounds: { ...object.bounds },
     style: object.style ? { ...object.style } : undefined,
+    geometry: object.geometry ? { ...object.geometry } : undefined,
+    identityKeys: object.identityKeys ? [...object.identityKeys] : undefined,
   }))
+}
+
+function circlePath(bounds: Bounds) {
+  const radius = Math.max(0.5, Math.min(bounds.width, bounds.height) / 2)
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  const x1 = cx - radius
+  const x2 = cx + radius
+  return `M ${x1} ${cy} A ${radius} ${radius} 0 1 0 ${x2} ${cy} A ${radius} ${radius} 0 1 0 ${x1} ${cy} Z`
+}
+
+function rememberAttr(node: Element, name: string) {
+  const key = `vibOriginal${name.replace(/(^|-)(\w)/g, (_, __, c) => c.toUpperCase())}`
+  const dataset = (node as SVGElement).dataset as DOMStringMap
+  if (dataset[key] === undefined) dataset[key] = node.hasAttribute(name) ? node.getAttribute(name) || '' : '__none__'
+  return { key, value: dataset[key] }
+}
+
+function restoreAttr(node: Element, name: string) {
+  const { value } = rememberAttr(node, name)
+  if (value === '__none__') node.removeAttribute(name)
+  else node.setAttribute(name, value || '')
+}
+
+function primaryShape(wrapper: SVGGElement) {
+  const source = wrapper.firstElementChild as SVGElement | null
+  if (!source) return null
+  const tag = source.tagName.toLowerCase()
+  if (tag === 'rect' || tag === 'path') return source
+  const shapes = Array.from(source.querySelectorAll<SVGElement>('rect, path'))
+  return shapes.length === 1 ? shapes[0] : null
+}
+
+function applyGeometryOverride(wrapper: SVGGElement, geometry: GeometryOverride | undefined, bounds: Bounds) {
+  const shape = primaryShape(wrapper)
+  if (!shape) return
+  const tag = shape.tagName.toLowerCase()
+  if (tag === 'path') {
+    if (geometry?.type === 'circle') {
+      rememberAttr(shape, 'd')
+      shape.setAttribute('d', circlePath(bounds))
+    } else {
+      restoreAttr(shape, 'd')
+    }
+    return
+  }
+  if (tag === 'rect') {
+    ;['x', 'y', 'width', 'height', 'rx', 'ry'].forEach((name) => rememberAttr(shape, name))
+    if (geometry?.type === 'circle') {
+      const size = Math.max(1, Math.min(bounds.width, bounds.height))
+      const x = bounds.x + (bounds.width - size) / 2
+      const y = bounds.y + (bounds.height - size) / 2
+      shape.setAttribute('x', String(x))
+      shape.setAttribute('y', String(y))
+      shape.setAttribute('width', String(size))
+      shape.setAttribute('height', String(size))
+      shape.setAttribute('rx', String(size / 2))
+      shape.setAttribute('ry', String(size / 2))
+    } else {
+      ;['x', 'y', 'width', 'height', 'rx', 'ry'].forEach((name) => restoreAttr(shape, name))
+    }
+  }
 }
 
 function matrixChanged(a?: Matrix6, b?: Matrix6) {
@@ -303,6 +379,7 @@ export default function VisualCanvas({
       wrapper.dataset.hidden = object.hidden ? 'true' : 'false'
       wrapper.style.display = object.hidden ? 'none' : ''
       wrapper.style.pointerEvents = object.hidden || object.locked ? 'none' : 'all'
+      applyGeometryOverride(wrapper, object.geometry, object.bounds)
       applyObjectStyle(wrapper, object.style)
     })
   }
@@ -447,6 +524,40 @@ export default function VisualCanvas({
   }
 
   function runCommand(nextCommand: CanvasCommand) {
+    if (nextCommand.type === 'ai-actions') {
+      if (nextCommand.targetIds?.length) setSelection(nextCommand.targetIds)
+      const actions = [...nextCommand.actions].sort((a, b) => Number(a.type === 'hide') - Number(b.type === 'hide'))
+      actions.forEach((action, index) => {
+        if (action.type === 'move') {
+          const ids = selectedRef.current
+          applyCommandUpdate('move', ids, (items) => items.map((object) => (
+            ids.includes(object.id) && !object.locked
+              ? { ...object, matrix: { ...object.matrix, e: object.matrix.e + action.dx, f: object.matrix.f + action.dy } }
+              : object
+          )), { ai: true, dx: action.dx, dy: action.dy }, true)
+          return
+        }
+        if (action.type === 'resize') {
+          setSelectionBounds({ x: action.x, y: action.y, width: action.width, height: action.height }, Boolean(action.keepRatio))
+          return
+        }
+        if (action.type === 'style') {
+          runCommand({ id: nextCommand.id + index + 1, type: 'style', patch: action.patch })
+          return
+        }
+        if (action.type === 'shape') {
+          const ids = selectedRef.current
+          applyCommandUpdate('geometry', ids, (items) => items.map((object) => (
+            ids.includes(object.id) && !object.locked
+              ? { ...object, geometry: { type: action.shape } }
+              : object
+          )), { ai: true, shape: action.shape }, true)
+          return
+        }
+        runCommand({ id: nextCommand.id + index + 1, type: action.type })
+      })
+      return
+    }
     if (nextCommand.type === 'apply-intent') {
       applyIntentObjects(nextCommand.objects)
       return
@@ -516,34 +627,9 @@ export default function VisualCanvas({
   }
 
   function applyIntentObjects(intentObjects: IntentObject[]) {
-    const used = new Set<string>()
-    const findMatch = (object: IntentObject) => {
-      const candidates = [
-        (candidate: IntentObject) => candidate.id === object.id,
-        (candidate: IntentObject) => Boolean(object.sourceId && candidate.sourceId === object.sourceId),
-        (candidate: IntentObject) => candidate.sourceIndex === object.sourceIndex && candidate.tag === object.tag,
-      ]
-      for (const predicate of candidates) {
-        const match = intentObjects.find((candidate) => !used.has(candidate.id) && predicate(candidate))
-        if (match) return match
-      }
-      return undefined
-    }
-    const next = objectsRef.current.map((object) => {
-      const match = findMatch(object)
-      if (!match) return object
-      used.add(match.id)
-      return {
-        ...object,
-        matrix: { ...match.matrix },
-        hidden: match.hidden,
-        locked: match.locked,
-        groupId: match.groupId,
-        style: match.style ? { ...match.style } : undefined,
-      }
-    })
-    updateObjects(next)
-    historyRef.current.push(cloneSnapshot(next))
+    const applied = applyIntentSnapshot(objectsRef.current, intentObjects, { copyStyle: true })
+    updateObjects(applied.objects)
+    historyRef.current.push(cloneSnapshot(applied.objects))
     futureRef.current = []
   }
 

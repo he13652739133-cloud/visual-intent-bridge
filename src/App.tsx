@@ -27,9 +27,10 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import VisualCanvas from './components/VisualCanvas'
-import type { CanvasCommand } from './components/VisualCanvas'
+import type { AiCanvasAction, CanvasCommand } from './components/VisualCanvas'
 import type { Bounds, IntentEdit, IntentObject, ObjectStyle, VisualIntentDocument, VisualIntentTemplate } from './lib/visualIntent'
-import { applyTemplate, createEmptyIntent, createTemplate, matrixToString, selectedMatrices } from './lib/visualIntent'
+import { applyIntentSnapshot, applyTemplate, createEmptyIntent, createTemplate, matrixToString, selectedMatrices } from './lib/visualIntent'
+import { enrichObjectsWithSvgIdentity } from './lib/svgIdentity'
 import logoUrl from '../logo.jpg'
 
 const DEMO_SVG = `
@@ -42,6 +43,11 @@ const DEMO_SVG = `
 </svg>`
 
 type Message = { role: 'user' | 'assistant'; content: string }
+type AiProposal = {
+  summary: string
+  actions: (AiCanvasAction | { type: 'replay-r' })[]
+  targetIds: string[]
+}
 type CanvasCommandInput = CanvasCommand extends infer Command
   ? Command extends { id: number }
     ? Omit<Command, 'id'>
@@ -67,7 +73,9 @@ export default function App() {
     { role: 'assistant', content: '我是视觉协作助手。你可以先拖动画布里的对象，再让我分析你刚才真正改了什么。' },
   ])
   const [prompt, setPrompt] = useState('')
+  const promptRef = useRef<HTMLTextAreaElement>(null)
   const [asking, setAsking] = useState(false)
+  const [aiProposal, setAiProposal] = useState<AiProposal | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
@@ -130,6 +138,18 @@ export default function App() {
     window.setTimeout(() => setToast((current) => (current === message ? '' : current)), 2600)
   }
 
+  async function upgradeLegacyIdentity<T extends { source?: { filePath?: string }; objects: IntentObject[] }>(document: T): Promise<T> {
+    if (document.objects.some((object) => object.identityKeys?.length)) return document
+    const sourcePath = document.source?.filePath
+    if (!sourcePath || !window.vib?.readSvgPath) return document
+    try {
+      const source = await window.vib.readSvgPath(sourcePath)
+      return { ...document, objects: enrichObjectsWithSvgIdentity(source.content, document.objects) }
+    } catch {
+      return document
+    }
+  }
+
   function tagLabel(tag: string) {
     const labels: Record<string, string> = {
       g: '组', path: '路径', rect: '矩形', text: '文字', circle: '圆形', ellipse: '椭圆',
@@ -141,7 +161,7 @@ export default function App() {
   function editActionLabel(action: IntentEdit['action']) {
     const labels: Record<IntentEdit['action'], string> = {
       move: '移动', resize: '缩放', align: '对齐', distribute: '等距', group: '组合', ungroup: '取消组合',
-      hide: '隐藏', show: '显示', lock: '锁定', unlock: '解锁', 'z-order': '调整层级', style: '样式', 'template-apply': '套用版式',
+      hide: '隐藏', show: '显示', lock: '锁定', unlock: '解锁', 'z-order': '调整层级', style: '样式', geometry: '几何形状', 'template-apply': '套用版式',
     }
     return labels[action]
   }
@@ -196,11 +216,31 @@ export default function App() {
     if (!window.vib) return
     const result = await window.vib.openJson({ title: '载入之前保存的调整记录', buttonLabel: '载入调整' })
     if (!result) return
-    const loaded = JSON.parse(result.content) as VisualIntentDocument
+    const parsed = JSON.parse(result.content) as VisualIntentDocument
+    const loaded = await upgradeLegacyIdentity(parsed)
     if (loaded.schema !== 'visual-intent/v0.1') throw new Error('不支持的 Visual Intent schema')
-    setIntent(loaded)
-    issueCommand({ type: 'apply-intent', objects: loaded.objects })
-    notify(`已载入调整：${result.filePath.split(/[\\/]/).pop()}`)
+    const currentObjects = objectsRef.current.length ? objectsRef.current : objects
+    const applied = applyIntentSnapshot(currentObjects, loaded.objects, { copyStyle: true })
+    const crossFigure = Boolean(loaded.source.filePath && filePath && loaded.source.filePath !== filePath)
+    if (crossFigure) {
+      const lines = [
+        '这份调整来自另一张图，将按结构对应到当前图。',
+        `已匹配对象：${applied.report.matched}`,
+        `结构指纹匹配：${applied.report.identityMatched}`,
+        `未匹配对象：${applied.report.unmatched.length}`,
+        `匹配不确定：${applied.report.ambiguous.length}`,
+        `重新建立组合：${applied.report.groupsRebuilt} 组`,
+        `隐藏 / 删除对象：${applied.report.hiddenApplied} 个`,
+      ]
+      if (!window.confirm(`${lines.join('\n')}\n\n确认套用到当前图？`)) return
+    }
+    setIntent({
+      ...loaded,
+      source: { kind: 'svg', filePath, importedAt: new Date().toISOString() },
+      objects: applied.objects,
+    })
+    issueCommand({ type: 'apply-intent', objects: applied.objects })
+    notify(`已载入调整：匹配 ${applied.report.matched} 个对象，重建 ${applied.report.groupsRebuilt} 组`)
   }
 
   async function replayWithR() {
@@ -237,7 +277,8 @@ export default function App() {
     if (!window.vib) return
     const result = await window.vib.openJson({ title: '选择一个版式模板', buttonLabel: '套用这个版式' })
     if (!result) return
-    const template = JSON.parse(result.content) as VisualIntentTemplate
+    const parsed = JSON.parse(result.content) as VisualIntentTemplate
+    const template = await upgradeLegacyIdentity(parsed)
     if (template.schema !== 'visual-intent-template/v0.1') throw new Error('不支持的 Visual Intent Template schema')
     const currentObjects = objectsRef.current.length ? objectsRef.current : objects
     const beforeIds = currentObjects.map((object) => object.id)
@@ -248,6 +289,7 @@ export default function App() {
       `已匹配对象：${applied.report.matched}`,
       `未匹配对象：${applied.report.unmatched.length}`,
       `匹配不确定：${applied.report.ambiguous.length}`,
+      `结构指纹匹配：${applied.report.identityMatched}`,
       `重新建立组合：${applied.report.groupsRebuilt} 组`,
       `隐藏 / 删除对象：${applied.report.hiddenApplied} 个`,
       `将修改：${applied.report.copied.map((item) => item.objectId).join(', ') || '无'}`,
@@ -289,6 +331,32 @@ export default function App() {
     })
   }
 
+  function applyGeometryToExportNode(node: Element, object: IntentObject) {
+    if (object.geometry?.type !== 'circle') return
+    const tag = node.tagName.toLowerCase()
+    let shape: Element | null = tag === 'path' || tag === 'rect' ? node : null
+    if (!shape) {
+      const shapes = Array.from(node.querySelectorAll('path, rect'))
+      if (shapes.length === 1) shape = shapes[0]
+    }
+    if (!shape) return
+    const bounds = object.bounds
+    const size = Math.max(1, Math.min(bounds.width, bounds.height))
+    const radius = size / 2
+    const cx = bounds.x + bounds.width / 2
+    const cy = bounds.y + bounds.height / 2
+    if (shape.tagName.toLowerCase() === 'rect') {
+      shape.setAttribute('x', String(cx - radius))
+      shape.setAttribute('y', String(cy - radius))
+      shape.setAttribute('width', String(size))
+      shape.setAttribute('height', String(size))
+      shape.setAttribute('rx', String(radius))
+      shape.setAttribute('ry', String(radius))
+      return
+    }
+    shape.setAttribute('d', `M ${cx - radius} ${cy} A ${radius} ${radius} 0 1 0 ${cx + radius} ${cy} A ${radius} ${radius} 0 1 0 ${cx - radius} ${cy} Z`)
+  }
+
   async function exportSvg() {
     if (!window.vib) return
     const currentObjects = objectsRef.current.length ? objectsRef.current : objects
@@ -301,6 +369,7 @@ export default function App() {
       const wrapper = doc.createElementNS('http://www.w3.org/2000/svg', 'g')
       wrapper.setAttribute('transform', matrixToString(object.matrix))
       if (object.hidden) wrapper.setAttribute('display', 'none')
+      applyGeometryToExportNode(node, object)
       applyStyleToExportNode(node, object.style)
       node.replaceWith(wrapper)
       wrapper.appendChild(node)
@@ -309,11 +378,85 @@ export default function App() {
     if (saved) notify(`已导出：${saved}`)
   }
 
+  function parseAiProposal(content: string, targetIds: string[]): AiProposal | null {
+    const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i)
+    let candidate = fenced?.[1]?.trim() || content.trim()
+    if (!candidate.startsWith('{')) {
+      const first = candidate.indexOf('{')
+      const last = candidate.lastIndexOf('}')
+      if (first >= 0 && last > first) candidate = candidate.slice(first, last + 1)
+    }
+    try {
+      const parsed = JSON.parse(candidate) as { summary?: string; actions?: unknown[] }
+      const actions: AiProposal['actions'] = []
+      for (const raw of parsed.actions || []) {
+        if (!raw || typeof raw !== 'object') continue
+        const action = raw as Record<string, unknown>
+        const type = String(action.type || action.op || '')
+        if (type === 'move') {
+          const dx = Number(action.dx || 0)
+          const dy = Number(action.dy || 0)
+          if (Number.isFinite(dx) && Number.isFinite(dy)) actions.push({ type: 'move', dx, dy })
+        } else if (type === 'resize') {
+          const resize: Extract<AiCanvasAction, { type: 'resize' }> = { type: 'resize' }
+          ;(['x', 'y', 'width', 'height'] as const).forEach((key) => {
+            if (action[key] === undefined || action[key] === null) return
+            const value = Number(action[key])
+            if (Number.isFinite(value)) resize[key] = value
+          })
+          if (typeof action.keepRatio === 'boolean') resize.keepRatio = action.keepRatio
+          actions.push(resize)
+        } else if (type === 'style' && action.patch && typeof action.patch === 'object') {
+          const rawPatch = action.patch as Record<string, unknown>
+          const patch: { [K in keyof ObjectStyle]?: ObjectStyle[K] | null } = {}
+          if (typeof rawPatch.fontFamily === 'string') patch.fontFamily = rawPatch.fontFamily
+          if (Number.isFinite(Number(rawPatch.fontSize))) patch.fontSize = Number(rawPatch.fontSize)
+          if (typeof rawPatch.textColor === 'string') patch.textColor = rawPatch.textColor
+          if (typeof rawPatch.fill === 'string') patch.fill = rawPatch.fill
+          if (typeof rawPatch.stroke === 'string') patch.stroke = rawPatch.stroke
+          if (Number.isFinite(Number(rawPatch.strokeWidth))) patch.strokeWidth = Number(rawPatch.strokeWidth)
+          actions.push({ type: 'style', patch })
+        } else if (type === 'shape' && String(action.shape || '') === 'circle') {
+          actions.push({ type: 'shape', shape: 'circle' })
+        } else if (['group', 'ungroup', 'hide', 'show', 'lock', 'unlock'].includes(type)) {
+          actions.push({ type: type as 'group' | 'ungroup' | 'hide' | 'show' | 'lock' | 'unlock' })
+        } else if (type === 'replay-r') {
+          actions.push({ type: 'replay-r' })
+        }
+      }
+      if (!parsed.summary && !actions.length) return null
+      return { summary: parsed.summary || 'AI 已生成修改方案。', actions, targetIds }
+    } catch {
+      return null
+    }
+  }
+
+  function requestAiForSelection() {
+    setFocusMode(false)
+    setAiOpen(true)
+    if (selectedObjects.length && !prompt.trim()) {
+      const names = selectedObjects.slice(0, 3).map((object) => object.semanticRole || object.label).join('、')
+      setPrompt(`请调整我当前选中的${names ? `「${names}」` : '对象'}：`)
+    }
+    window.setTimeout(() => promptRef.current?.focus(), 80)
+  }
+
+  function applyAiProposal() {
+    if (!aiProposal) return
+    const canvasActions = aiProposal.actions.filter((action): action is AiCanvasAction => action.type !== 'replay-r')
+    const wantsR = aiProposal.actions.some((action) => action.type === 'replay-r')
+    if (canvasActions.length) issueCommand({ type: 'ai-actions', actions: canvasActions, targetIds: aiProposal.targetIds })
+    setMessages((current) => [...current, { role: 'assistant', content: `已应用：${aiProposal.summary}` }])
+    setAiProposal(null)
+    if (wantsR) window.setTimeout(() => replayWithR(), 320)
+  }
+
   async function askAi() {
     if (!prompt.trim() || asking) return
     if (!window.vib) return
     const userMessage: Message = { role: 'user', content: prompt.trim() }
-    const context = `\n\nCurrent canvas context:\n- selected objects: ${selectedObjects.map((o) => o.label).join(', ') || 'none'}\n- edit count: ${intent.edits.length}\n- recent edits: ${JSON.stringify(intent.edits.slice(-6))}\n- available local tools: ${tools.filter((t) => t.available).map((t) => t.name).join(', ')}`
+    const targetIds = [...selectedIds]
+    const context = `\n\n当前画布上下文：\n- 当前选中对象：${JSON.stringify(selectedObjects.map((o) => ({ id: o.id, label: o.label, role: o.semanticRole, tag: o.tag, bounds: o.bounds, style: o.style, geometry: o.geometry, hidden: o.hidden, locked: o.locked, grouped: Boolean(o.groupId) })))}\n- 修改次数：${intent.edits.length}\n- 最近修改：${JSON.stringify(intent.edits.slice(-6))}\n- 本机可用工具：${tools.filter((t) => t.available).map((t) => t.name).join(', ')}`
     const nextMessages = [...messages, userMessage]
     setMessages(nextMessages)
     setPrompt('')
@@ -321,13 +464,22 @@ export default function App() {
     try {
       const result = await window.vib.chatAI({
         provider: aiProvider,
+        jsonMode: true,
+        maxTokens: 1200,
+        temperature: 0,
         messages: [
-          { role: 'system', content: 'You are the Visual Intent Bridge assistant. Help the user reason about visual layout edits. Treat direct manipulation as authoritative feedback. Be concise. Do not invent edits that the user did not make.' },
+          { role: 'system', content: `你是 Visual Intent Bridge 的视觉协作助手。用户当前选中的对象就是你的操作目标。直接操作结果优先于自然语言猜测。\n\n当用户要求修改图形时，只返回一个 JSON 对象，不要 Markdown，不要代码围栏：\n{"summary":"给用户看的简短说明","actions":[...]}\n允许的 actions：\n1. {"type":"move","dx":数字,"dy":数字}\n2. {"type":"resize","x":数字可选,"y":数字可选,"width":数字可选,"height":数字可选,"keepRatio":布尔可选}\n3. {"type":"style","patch":{"fontFamily":"...","fontSize":数字,"textColor":"#rrggbb","fill":"#rrggbb","stroke":"#rrggbb","strokeWidth":数字}}\n4. {"type":"shape","shape":"circle"}：仅把单一矩形或单一边框路径改成圆形。\n5. {"type":"group"} / {"type":"ungroup"} / {"type":"hide"} / {"type":"show"} / {"type":"lock"} / {"type":"unlock"}\n6. {"type":"replay-r"} 表示修改后让本机 R 重新出图。\n如果用户只是提问而不要求修改，也返回同一 JSON，actions 为空。对于复杂地图路径不要使用 shape。` },
           ...nextMessages.map((m) => ({ role: m.role, content: m.content })),
           { role: 'user', content: context },
         ],
       })
-      setMessages((current) => [...current, { role: 'assistant', content: result.content }])
+      const proposal = parseAiProposal(result.content, targetIds)
+      if (proposal) {
+        setAiProposal(proposal)
+        setMessages((current) => [...current, { role: 'assistant', content: proposal.summary }])
+      } else {
+        setMessages((current) => [...current, { role: 'assistant', content: result.content }])
+      }
     } catch (error) {
       setMessages((current) => [...current, { role: 'assistant', content: `API尚未连接：${error instanceof Error ? error.message : String(error)}` }])
     } finally {
@@ -355,7 +507,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark"><img src={logoUrl} alt="Visual Intent Bridge logo" /></div>
-          <div><strong>Visual Intent Bridge</strong><span>视觉意图编辑器 · v0.1.2</span></div>
+          <div><strong>Visual Intent Bridge</strong><span>视觉意图编辑器 · v0.1.3</span></div>
         </div>
         <div className="toolbar">
           <button title="打开一张 SVG 图" onClick={openSvg}><FolderOpen size={14} /> 打开图</button>
@@ -402,9 +554,20 @@ export default function App() {
                 <p>{message.content}</p>
               </div>
             ))}
+            {aiProposal && (
+              <div className="ai-proposal-card">
+                <strong>AI 修改方案</strong>
+                <p>{aiProposal.summary}</p>
+                <small>{aiProposal.actions.length ? `准备执行 ${aiProposal.actions.length} 个动作` : '这次没有可直接执行的动作'}</small>
+                <div className="ai-proposal-actions">
+                  <button onClick={applyAiProposal} disabled={!aiProposal.actions.length}>应用到当前选择</button>
+                  <button className="secondary" onClick={() => setAiProposal(null)}>取消</button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="prompt-box">
-            <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="例如：分析我刚才为什么把图例拖到这里…" onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askAi() } }} />
+            <textarea ref={promptRef} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="例如：把当前选中的图例向右移动 20，并让 R 重新出图…" onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askAi() } }} />
             <button onClick={askAi} disabled={asking || !prompt.trim()}><Sparkles size={16} />{asking ? '思考中' : '发送'}</button>
           </div>
         </aside>
@@ -423,7 +586,7 @@ export default function App() {
             onSelectionMetricsChange={setSelectionMetrics}
             onEdit={addEdit}
             onRequestInspector={() => { setFocusMode(false); setInspectorOpen(true) }}
-            onRequestAI={() => { setFocusMode(false); setAiOpen(true) }}
+            onRequestAI={requestAiForSelection}
             zoom={zoom}
             onZoomChange={setZoom}
             fitSignal={fitSignal}

@@ -132,28 +132,39 @@ async function callChatProvider(provider, messages, options = {}) {
   const env = await loadLocalEnv()
   const config = providerConfig(env, provider || env.AI_PROVIDER || 'deepseek')
   if (!config.apiKey) throw new Error(`${config.label} API key 未配置`)
-  const response = await fetch(chatEndpoint(config.baseUrl), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: options.model || config.model,
-      messages,
-      temperature: options.temperature ?? 0.2,
-      max_tokens: options.maxTokens ?? 700,
-      stream: false,
-    }),
-  })
-  const text = await response.text()
-  if (!response.ok) throw new Error(`${config.label} HTTP ${response.status}: ${text.slice(0, 500)}`)
-  const json = JSON.parse(text)
+  const perform = async (maxTokens) => {
+    const response = await fetch(chatEndpoint(config.baseUrl), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: options.model || config.model,
+        messages,
+        temperature: options.temperature ?? 0.2,
+        max_tokens: maxTokens,
+        stream: false,
+        ...(options.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      }),
+    })
+    const text = await response.text()
+    if (!response.ok) throw new Error(`${config.label} HTTP ${response.status}: ${text.slice(0, 500)}`)
+    return JSON.parse(text)
+  }
+  const initialMaxTokens = options.maxTokens ?? (options.jsonMode ? 1200 : 700)
+  let json = await perform(initialMaxTokens)
+  let content = json.choices?.[0]?.message?.content || ''
+  if (!content.trim() && json.choices?.[0]?.finish_reason === 'length') {
+    json = await perform(Math.max(initialMaxTokens * 2, 1800))
+    content = json.choices?.[0]?.message?.content || ''
+  }
   return {
     provider: config.provider,
     model: options.model || config.model,
-    content: json.choices?.[0]?.message?.content || '',
+    content,
     usage: json.usage,
+    finishReason: json.choices?.[0]?.finish_reason,
   }
 }
 
@@ -220,6 +231,11 @@ ipcMain.handle('file:open-svg', async () => {
   })
   if (result.canceled || !result.filePaths[0]) return null
   const filePath = result.filePaths[0]
+  return { filePath, content: await fs.readFile(filePath, 'utf8') }
+})
+
+ipcMain.handle('file:read-svg-path', async (_event, filePath) => {
+  if (!filePath || path.extname(filePath).toLowerCase() !== '.svg') throw new Error('只允许读取 SVG 源文件')
   return { filePath, content: await fs.readFile(filePath, 'utf8') }
 })
 

@@ -19,6 +19,7 @@ type AiProviderStatus = {
 interface Window {
   vib?: {
     openSvg: () => Promise<{ filePath: string; content: string } | null>
+    readSvgPath: (filePath: string) => Promise<{ filePath: string; content: string }>
     openJson: (payload?: { title?: string; buttonLabel?: string }) => Promise<{ filePath: string; content: string } | null>
     saveSvg: (payload: { content: string; defaultPath?: string }) => Promise<string | null>
     saveJson: (payload: { content: string; defaultPath?: string; title?: string; buttonLabel?: string }) => Promise<string | null>
@@ -30,7 +31,7 @@ interface Window {
     }) => Promise<{ code: number; stdout: string; stderr: string; sourcePath: string; intentPath: string; outputPath: string }>
     discoverTools: () => Promise<ToolInfo[]>
     aiStatus: () => Promise<{ defaultProvider: string; providers: AiProviderStatus[] }>
-    chatAI: (payload: { provider: string; messages: { role: string; content: string }[] }) => Promise<{ provider: string; model: string; content: string; usage?: unknown }>
+    chatAI: (payload: { provider: string; messages: { role: string; content: string }[]; maxTokens?: number; temperature?: number; jsonMode?: boolean }) => Promise<{ provider: string; model: string; content: string; usage?: unknown; finishReason?: string }>
     testAI: (payload: { provider: string }) => Promise<{ provider: string; model: string; content: string; usage?: unknown }>
     askDeepSeek: (payload: { messages: { role: string; content: string }[] }) => Promise<string>
     runTool: (payload: { executable: string; args?: string[]; cwd?: string }) => Promise<{ code: number; stdout: string; stderr: string }>

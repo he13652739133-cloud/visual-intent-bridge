@@ -23,6 +23,10 @@ export type ObjectStyle = {
   strokeWidth?: number
 }
 
+export type GeometryOverride = {
+  type: 'circle'
+}
+
 export type IntentObject = {
   id: string
   sourceIndex: number
@@ -35,6 +39,9 @@ export type IntentObject = {
   groupId?: string
   bounds: Bounds
   style?: ObjectStyle
+  geometry?: GeometryOverride
+  identityKeys?: string[]
+  semanticRole?: string
 }
 
 export type IntentEditAction =
@@ -50,6 +57,7 @@ export type IntentEditAction =
   | 'unlock'
   | 'z-order'
   | 'style'
+  | 'geometry'
   | 'template-apply'
 
 export type VisualIntentDocument = {
@@ -106,6 +114,7 @@ export type TemplateApplyReport = {
   copied: { objectId: string; templateObjectId: string; reason: string; transform: Matrix6 }[]
   groupsRebuilt: number
   hiddenApplied: number
+  identityMatched: number
 }
 
 export const identityMatrix = (): Matrix6 => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })
@@ -190,7 +199,206 @@ export function cloneObjects(objects: IntentObject[]) {
     matrix: { ...object.matrix },
     bounds: { ...object.bounds },
     style: object.style ? { ...object.style } : undefined,
+    geometry: object.geometry ? { ...object.geometry } : undefined,
+    identityKeys: object.identityKeys ? [...object.identityKeys] : undefined,
   }))
+}
+
+function sharedIdentityKey(a: IntentObject, b: IntentObject) {
+  if (!a.identityKeys?.length || !b.identityKeys?.length) return undefined
+  const set = new Set(b.identityKeys)
+  return a.identityKeys.find((key) => set.has(key))
+}
+
+function identityStrength(key?: string) {
+  if (!key) return 0
+  if (key.startsWith('id:')) return 40
+  if (key.startsWith('path:') || key.startsWith('group-paths:') || key.startsWith('glyphs:') || key.startsWith('images:') || key.startsWith('rect:') || key.startsWith('text:')) return 20
+  if (key.includes('|fill:')) return 12
+  if (key.startsWith('shape:')) return 7
+  if (key.startsWith('children:')) return 2
+  return 0
+}
+
+function pairScore(target: IntentObject, source: IntentObject) {
+  if (target.sourceId && source.sourceId && target.sourceId === source.sourceId) return 45
+  const shared = sharedIdentityKey(target, source)
+  const strength = identityStrength(shared)
+  if (strength) return strength
+  if (target.tag === source.tag && target.semanticRole && target.semanticRole === source.semanticRole) return 3
+  if (target.tag === source.tag) return 1
+  return -10
+}
+
+function sequenceMatchIntentObjects(targets: IntentObject[], sources: IntentObject[]) {
+  const targetSeq = [...targets].sort((a, b) => a.sourceIndex - b.sourceIndex)
+  const sourceSeq = [...sources].sort((a, b) => a.sourceIndex - b.sourceIndex)
+  const m = sourceSeq.length
+  const n = targetSeq.length
+  const gap = -4
+  const dp = Array.from({ length: m + 1 }, () => new Float32Array(n + 1))
+  const dir = Array.from({ length: m + 1 }, () => new Uint8Array(n + 1))
+  for (let i = 1; i <= m; i += 1) {
+    dp[i][0] = dp[i - 1][0] + gap
+    dir[i][0] = 2
+  }
+  for (let j = 1; j <= n; j += 1) {
+    dp[0][j] = dp[0][j - 1] + gap
+    dir[0][j] = 3
+  }
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const score = pairScore(targetSeq[j - 1], sourceSeq[i - 1])
+      const diagonal = dp[i - 1][j - 1] + score
+      const skipSource = dp[i - 1][j] + gap
+      const skipTarget = dp[i][j - 1] + gap
+      if (diagonal >= skipSource && diagonal >= skipTarget) {
+        dp[i][j] = diagonal
+        dir[i][j] = 1
+      } else if (skipSource >= skipTarget) {
+        dp[i][j] = skipSource
+        dir[i][j] = 2
+      } else {
+        dp[i][j] = skipTarget
+        dir[i][j] = 3
+      }
+    }
+  }
+
+  const mapping = new Map<string, { source: IntentObject; reason: string }>()
+  const unmatchedTargets = new Set(targetSeq.map((target) => target.id))
+  let i = m
+  let j = n
+  while (i > 0 || j > 0) {
+    const direction = dir[i]?.[j] || (i > 0 ? 2 : 3)
+    if (direction === 1 && i > 0 && j > 0) {
+      const source = sourceSeq[i - 1]
+      const target = targetSeq[j - 1]
+      const score = pairScore(target, source)
+      if (score > 0) {
+        const shared = sharedIdentityKey(target, source)
+        const reason = target.sourceId && source.sourceId === target.sourceId
+          ? 'sourceId'
+          : identityStrength(shared) >= 7
+            ? 'sequence-identity'
+            : 'sequence'
+        mapping.set(target.id, { source, reason })
+        unmatchedTargets.delete(target.id)
+      }
+      i -= 1
+      j -= 1
+    } else if (direction === 2 && i > 0) {
+      i -= 1
+    } else if (j > 0) {
+      j -= 1
+    } else {
+      break
+    }
+  }
+  return { mapping, unmatched: Array.from(unmatchedTargets), ambiguous: [] as string[] }
+}
+
+function greedyMatchIntentObjects(targets: IntentObject[], sources: IntentObject[]) {
+  const used = new Set<string>()
+  const mapping = new Map<string, { source: IntentObject; reason: string }>()
+  const ambiguous: string[] = []
+  const unmatched: string[] = []
+
+  for (const target of targets) {
+    const sourceIdMatches = target.sourceId
+      ? sources.filter((source) => !used.has(source.id) && source.sourceId === target.sourceId)
+      : []
+    if (sourceIdMatches.length === 1) {
+      const source = sourceIdMatches[0]
+      used.add(source.id)
+      mapping.set(target.id, { source, reason: 'sourceId' })
+      continue
+    }
+
+    const identityMatches = sources.filter((source) => !used.has(source.id) && Boolean(sharedIdentityKey(target, source)))
+    if (identityMatches.length === 1) {
+      const source = identityMatches[0]
+      used.add(source.id)
+      mapping.set(target.id, { source, reason: 'identity' })
+      continue
+    }
+    if (identityMatches.length > 1 && target.identityKeys?.[0]) {
+      const exactPrimary = identityMatches.filter((source) => source.identityKeys?.[0] === target.identityKeys?.[0])
+      if (exactPrimary.length === 1) {
+        const source = exactPrimary[0]
+        used.add(source.id)
+        mapping.set(target.id, { source, reason: 'identity-primary' })
+        continue
+      }
+    }
+
+    const labelMatches = sources.filter((source) => !used.has(source.id) && source.label === target.label && source.tag === target.tag)
+    if (labelMatches.length === 1) {
+      const source = labelMatches[0]
+      used.add(source.id)
+      mapping.set(target.id, { source, reason: 'label' })
+      continue
+    }
+
+    const indexMatches = sources.filter((source) => !used.has(source.id) && source.sourceIndex === target.sourceIndex && source.tag === target.tag)
+    if (indexMatches.length === 1) {
+      const source = indexMatches[0]
+      used.add(source.id)
+      mapping.set(target.id, { source, reason: 'index' })
+      continue
+    }
+
+    if (identityMatches.length > 1 || labelMatches.length > 1 || indexMatches.length > 1) ambiguous.push(target.id)
+    else unmatched.push(target.id)
+  }
+
+  return { mapping, unmatched, ambiguous }
+}
+
+export function matchIntentObjects(targets: IntentObject[], sources: IntentObject[]) {
+  const strongTargets = targets.filter((object) => object.identityKeys?.some((key) => identityStrength(key) >= 7)).length
+  const strongSources = sources.filter((object) => object.identityKeys?.some((key) => identityStrength(key) >= 7)).length
+  const enoughIdentity = strongTargets >= Math.min(8, Math.ceil(targets.length * 0.1)) && strongSources >= Math.min(8, Math.ceil(sources.length * 0.1))
+  return enoughIdentity ? sequenceMatchIntentObjects(targets, sources) : greedyMatchIntentObjects(targets, sources)
+}
+
+export function applyIntentSnapshot(targets: IntentObject[], sources: IntentObject[], options?: { copyStyle?: boolean }) {
+  const matched = matchIntentObjects(targets, sources)
+  const groupMap = new Map<string, string>()
+  let hiddenApplied = 0
+  let identityMatched = 0
+  const objects = targets.map((target) => {
+    const found = matched.mapping.get(target.id)
+    if (!found) return target
+    const source = found.source
+    if (found.reason.includes('identity')) identityMatched += 1
+    if (source.hidden) hiddenApplied += 1
+    let groupId: string | undefined
+    if (source.groupId) {
+      if (!groupMap.has(source.groupId)) groupMap.set(source.groupId, `group-${crypto.randomUUID()}`)
+      groupId = groupMap.get(source.groupId)
+    }
+    return {
+      ...target,
+      matrix: { ...source.matrix },
+      hidden: source.hidden,
+      locked: source.locked,
+      groupId,
+      style: options?.copyStyle && source.style ? { ...source.style } : target.style,
+      geometry: options?.copyStyle && source.geometry ? { ...source.geometry } : target.geometry,
+    }
+  })
+  return {
+    objects,
+    report: {
+      matched: matched.mapping.size,
+      unmatched: matched.unmatched,
+      ambiguous: matched.ambiguous,
+      groupsRebuilt: groupMap.size,
+      hiddenApplied,
+      identityMatched,
+    },
+  }
 }
 
 export function createTemplate(name: string, intent: VisualIntentDocument, objects: IntentObject[]): VisualIntentTemplate {
@@ -216,44 +424,23 @@ export function createTemplate(name: string, intent: VisualIntentDocument, objec
 }
 
 export function applyTemplate(objects: IntentObject[], template: VisualIntentTemplate): { objects: IntentObject[]; report: TemplateApplyReport } {
-  const used = new Set<string>()
   const copied: TemplateApplyReport['copied'] = []
-  const unmatched: string[] = []
-  const ambiguous: string[] = []
   const templateToTarget = new Map<string, string>()
-
-  const findMatch = (object: IntentObject) => {
-    const candidates: [string, (candidate: IntentObject) => boolean][] = [
-      ['sourceId', (candidate) => Boolean(object.sourceId && candidate.sourceId === object.sourceId)],
-      ['label', (candidate) => candidate.label === object.label],
-      ['tag+index', (candidate) => candidate.tag === object.tag && candidate.sourceIndex === object.sourceIndex],
-      ['index', (candidate) => candidate.sourceIndex === object.sourceIndex],
-    ]
-    for (const [reason, predicate] of candidates) {
-      const matches = template.objects.filter((candidate) => !used.has(candidate.id) && predicate(candidate))
-      if (matches.length === 1) return { match: matches[0], reason }
-      if (matches.length > 1) {
-        ambiguous.push(object.id)
-        return null
-      }
-    }
-    return null
-  }
+  const matched = matchIntentObjects(objects, template.objects)
+  let identityMatched = 0
 
   const next = objects.map((object) => {
-    const found = findMatch(object)
-    if (!found) {
-      unmatched.push(object.id)
-      return object
-    }
-    used.add(found.match.id)
-    templateToTarget.set(found.match.id, object.id)
-    copied.push({ objectId: object.id, templateObjectId: found.match.id, reason: found.reason, transform: found.match.matrix })
+    const found = matched.mapping.get(object.id)
+    if (!found) return object
+    if (found.reason.includes('identity')) identityMatched += 1
+    templateToTarget.set(found.source.id, object.id)
+    copied.push({ objectId: object.id, templateObjectId: found.source.id, reason: found.reason, transform: found.source.matrix })
     return {
       ...object,
-      matrix: { ...found.match.matrix },
-      hidden: found.match.hidden,
-      locked: found.match.locked,
+      matrix: { ...found.source.matrix },
+      hidden: found.source.hidden,
+      locked: found.source.locked,
+      geometry: found.source.geometry ? { ...found.source.geometry } : object.geometry,
       groupId: undefined,
     }
   })
@@ -291,11 +478,12 @@ export function applyTemplate(objects: IntentObject[], template: VisualIntentTem
     report: {
       templateName: template.name,
       matched: copied.length,
-      unmatched,
-      ambiguous,
+      unmatched: matched.unmatched,
+      ambiguous: matched.ambiguous,
       copied,
       groupsRebuilt,
       hiddenApplied,
+      identityMatched,
     },
   }
 }

@@ -51,6 +51,14 @@ button { color: inherit; }
 .message.user > span { background: #111; color: #fff; border-color: #111; }
 .message p { margin: 0; padding: 9px 11px; border-radius: 10px; background: #f5f5f5; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
 .message.user p { background: #fff4f2; }
+.ai-proposal-card { margin: 2px 0 4px 38px; padding: 10px; border: 1px solid #dcdcdc; border-radius: 10px; background: #fff; box-shadow: 0 5px 18px rgba(0,0,0,.05); }
+.ai-proposal-card strong { display: block; font-size: 11.5px; margin-bottom: 5px; }
+.ai-proposal-card p { margin: 0 0 5px; padding: 0; background: transparent; font-size: 11px; line-height: 1.5; }
+.ai-proposal-card small { color: #777; font-size: 10px; }
+.ai-proposal-actions { display: flex; gap: 6px; margin-top: 8px; }
+.ai-proposal-actions button { min-height: 28px; padding: 0 9px; border: 1px solid #222; border-radius: 7px; background: #222; color: #fff; cursor: pointer; font-size: 10.5px; }
+.ai-proposal-actions button.secondary { border-color: #ddd; background: #fff; color: #555; }
+.ai-proposal-actions button:disabled { opacity: .45; cursor: default; }
 .prompt-box { padding: 12px; border-top: 1px solid #e5e5e5; }
 .prompt-box textarea { width: 100%; min-height: 82px; resize: none; border: 1px solid #e5e5e5; border-radius: 10px; padding: 10px; outline: none; font-size: 12px; }
 .prompt-box textarea:focus { border-color: #aaa; }
