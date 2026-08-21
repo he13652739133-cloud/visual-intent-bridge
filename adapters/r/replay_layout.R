@@ -1,0 +1,107 @@
+suppressPackageStartupMessages({
+  library(jsonlite)
+  library(xml2)
+})
+
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) < 3) {
+  stop("Usage: Rscript replay_layout.R <source.svg> <visual-intent.json> <output.svg>")
+}
+
+source_svg <- normalizePath(args[[1]], mustWork = TRUE)
+intent_json <- normalizePath(args[[2]], mustWork = TRUE)
+output_svg <- args[[3]]
+
+`%||%` <- function(a, b) {
+  if (is.null(a)) b else a
+}
+
+intent <- jsonlite::fromJSON(intent_json, simplifyVector = FALSE)
+if (is.null(intent$schema) || intent$schema != "visual-intent/v0.1") {
+  stop("Unsupported Visual Intent schema: ", intent$schema %||% "<missing>")
+}
+if (is.null(intent$objects) || !length(intent$objects)) {
+  stop("Visual Intent JSON has no objects")
+}
+
+ignored_root_tags <- c("defs", "title", "desc", "metadata")
+
+fmt_num <- function(value) {
+  format(as.numeric(value), digits = 12, trim = TRUE, scientific = FALSE)
+}
+
+fmt_matrix <- function(m) {
+  vals <- vapply(c("a", "b", "c", "d", "e", "f"), function(k) as.numeric(m[[k]] %||% 0), numeric(1))
+  vals[1] <- as.numeric(m[["a"]] %||% 1)
+  vals[4] <- as.numeric(m[["d"]] %||% 1)
+  paste0("matrix(", paste(vapply(vals, fmt_num, character(1)), collapse = " "), ")")
+}
+
+visual_children <- function(root) {
+  children <- xml_children(root)
+  children[!tolower(xml_name(children)) %in% ignored_root_tags]
+}
+
+find_by_source_id <- function(root, source_id) {
+  if (is.null(source_id) || !nzchar(source_id)) return(NULL)
+  matches <- xml_find_all(root, paste0(".//*[@id='", source_id, "']"))
+  if (length(matches)) matches[[1]] else NULL
+}
+
+is_identity <- function(m) {
+  isTRUE(all.equal(
+    c(as.numeric(m$a %||% 1), as.numeric(m$b %||% 0), as.numeric(m$c %||% 0), as.numeric(m$d %||% 1), as.numeric(m$e %||% 0), as.numeric(m$f %||% 0)),
+    c(1, 0, 0, 1, 0, 0),
+    tolerance = 1e-9
+  ))
+}
+
+apply_layout <- function(node, object) {
+  if (is.null(node)) return(FALSE)
+  if (!is.null(object$matrix) && !is_identity(object$matrix)) {
+    layout_transform <- fmt_matrix(object$matrix)
+    old_transform <- xml_attr(node, "transform")
+    xml_attr(node, "transform") <- if (is.na(old_transform) || !nzchar(old_transform)) {
+      layout_transform
+    } else {
+      paste(layout_transform, old_transform)
+    }
+  }
+  if (isTRUE(object$hidden)) xml_attr(node, "display") <- "none"
+  if (isTRUE(object$locked)) xml_attr(node, "data-vib-locked") <- "true"
+  if (!is.null(object$groupId)) xml_attr(node, "data-vib-group") <- object$groupId
+  xml_attr(node, "data-vib-object") <- object$id %||% ""
+  TRUE
+}
+
+doc <- read_xml(source_svg, options = "HUGE")
+root <- xml_root(doc)
+visual <- visual_children(root)
+applied <- 0L
+unmatched <- character()
+
+for (object in intent$objects) {
+  node <- find_by_source_id(root, object$sourceId)
+  if (is.null(node)) {
+    source_index <- as.integer(object$sourceIndex %||% NA_integer_) + 1L
+    if (!is.na(source_index) && source_index >= 1L && source_index <= length(visual)) {
+      node <- visual[[source_index]]
+    }
+  }
+  if (is.null(node)) {
+    unmatched <- c(unmatched, object$id %||% "<unknown>")
+    next
+  }
+  if (apply_layout(node, object)) applied <- applied + 1L
+}
+
+dir.create(dirname(output_svg), recursive = TRUE, showWarnings = FALSE)
+write_xml(doc, output_svg, options = "format")
+
+cat("Visual Intent replay complete\n")
+cat("source:", source_svg, "\n")
+cat("intent:", intent_json, "\n")
+cat("output:", normalizePath(output_svg, mustWork = FALSE), "\n")
+cat("applied:", applied, "\n")
+cat("unmatched:", length(unmatched), "\n")
+if (length(unmatched)) cat("unmatched_ids:", paste(unmatched, collapse = ", "), "\n")

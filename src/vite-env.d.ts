@@ -1,0 +1,38 @@
+/// <reference types="vite/client" />
+
+type ToolInfo = {
+  id: string
+  name: string
+  executable: string | null
+  available: boolean
+  version?: string | null
+}
+
+type AiProviderStatus = {
+  provider: 'deepseek' | 'ark'
+  label: string
+  baseUrl: string
+  model: string
+  configured: boolean
+}
+
+interface Window {
+  vib?: {
+    openSvg: () => Promise<{ filePath: string; content: string } | null>
+    openJson: () => Promise<{ filePath: string; content: string } | null>
+    saveSvg: (payload: { content: string; defaultPath?: string }) => Promise<string | null>
+    saveJson: (payload: { content: string; defaultPath?: string }) => Promise<string | null>
+    replayR: (payload: {
+      sourceSvgPath: string
+      intent: import('./lib/visualIntent').VisualIntentDocument
+      intentPath?: string
+      outputPath?: string
+    }) => Promise<{ code: number; stdout: string; stderr: string; sourcePath: string; intentPath: string; outputPath: string }>
+    discoverTools: () => Promise<ToolInfo[]>
+    aiStatus: () => Promise<{ defaultProvider: string; providers: AiProviderStatus[] }>
+    chatAI: (payload: { provider: string; messages: { role: string; content: string }[] }) => Promise<{ provider: string; model: string; content: string; usage?: unknown }>
+    testAI: (payload: { provider: string }) => Promise<{ provider: string; model: string; content: string; usage?: unknown }>
+    askDeepSeek: (payload: { messages: { role: string; content: string }[] }) => Promise<string>
+    runTool: (payload: { executable: string; args?: string[]; cwd?: string }) => Promise<{ code: number; stdout: string; stderr: string }>
+  }
+}

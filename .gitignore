@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-electron/
+.codex-memory/
+.env
+.env.local
+*.log
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+tmp/
+artifacts/
+demo/output/
