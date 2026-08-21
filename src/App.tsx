@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -69,10 +69,11 @@ export default function App() {
   const [prompt, setPrompt] = useState('')
   const [asking, setAsking] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
-  const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [toast, setToast] = useState('')
+  const objectsRef = useRef<IntentObject[]>([])
   const selectedObjects = useMemo(() => objects.filter((object) => selectedIds.includes(object.id)), [objects, selectedIds])
   const selectedStyle = selectedObjects[0]?.style
 
@@ -97,6 +98,13 @@ export default function App() {
     function handleViewShortcut(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null
       const tag = target?.tagName
+      const modifier = event.ctrlKey || event.metaKey
+      if (modifier && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        if (event.shiftKey) saveTemplate()
+        else saveIntent()
+        return
+      }
       if (target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (event.key === 'Escape' && focusMode) {
         setFocusMode(false)
@@ -109,7 +117,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handleViewShortcut)
     return () => window.removeEventListener('keydown', handleViewShortcut)
-  }, [focusMode])
+  }, [focusMode, objects, intent, fileStem])
 
   useEffect(() => {
     const toggleInspector = () => setInspectorOpen((value) => !value)
@@ -149,6 +157,7 @@ export default function App() {
     if (!result) return
     setSvgText(result.content)
     setFilePath(result.filePath)
+    objectsRef.current = []
     setIntent(createEmptyIntent(result.filePath))
     setSelectedIds([])
     notify(`已打开：${result.filePath.split(/[\\/]/).pop()}`)
@@ -156,6 +165,11 @@ export default function App() {
 
   function addEdit(edit: IntentEdit) {
     setIntent((current) => ({ ...current, edits: [...current.edits, edit] }))
+  }
+
+  function handleObjectsChange(next: IntentObject[]) {
+    objectsRef.current = next
+    setObjects(next)
   }
 
   function issueCommand(next: CanvasCommandInput) {
@@ -169,8 +183,9 @@ export default function App() {
 
   async function saveIntent() {
     if (!window.vib) return
+    const currentObjects = objectsRef.current.length ? objectsRef.current : objects
     const saved = await window.vib.saveJson({
-      content: JSON.stringify({ ...intent, objects }, null, 2),
+      content: JSON.stringify({ ...intent, objects: currentObjects }, null, 2),
       defaultPath: `${fileStem}_调整记录.vib.json`,
       title: '保存这次调整',
     })
@@ -194,7 +209,8 @@ export default function App() {
       setMessages((current) => [...current, { role: 'assistant', content: '请先打开本地 SVG，再执行 R replay。内置演示图没有源文件路径。' }])
       return
     }
-    const result = await window.vib.replayR({ sourceSvgPath: filePath, intent: { ...intent, objects } })
+    const currentObjects = objectsRef.current.length ? objectsRef.current : objects
+    const result = await window.vib.replayR({ sourceSvgPath: filePath, intent: { ...intent, objects: currentObjects } })
     const status = result.code === 0 ? 'R replay 完成' : 'R replay 失败'
     if (result.code === 0) notify(`R 已重新出图：${result.outputPath}`)
     setMessages((current) => [...current, {
@@ -205,8 +221,9 @@ export default function App() {
 
   async function saveTemplate() {
     if (!window.vib) return
+    const currentObjects = objectsRef.current.length ? objectsRef.current : objects
     const name = `${fileStem}_版式`
-    const template = createTemplate(name, { ...intent, objects }, objects)
+    const template = createTemplate(name, { ...intent, objects: currentObjects }, currentObjects)
     const saved = await window.vib.saveJson({
       content: JSON.stringify(template, null, 2),
       defaultPath: `${name}.vib-template.json`,
@@ -222,15 +239,18 @@ export default function App() {
     if (!result) return
     const template = JSON.parse(result.content) as VisualIntentTemplate
     if (template.schema !== 'visual-intent-template/v0.1') throw new Error('不支持的 Visual Intent Template schema')
-    const beforeIds = objects.map((object) => object.id)
-    const before = selectedMatrices(objects, beforeIds)
-    const applied = applyTemplate(objects, template)
+    const currentObjects = objectsRef.current.length ? objectsRef.current : objects
+    const beforeIds = currentObjects.map((object) => object.id)
+    const before = selectedMatrices(currentObjects, beforeIds)
+    const applied = applyTemplate(currentObjects, template)
     const lines = [
       `版式：${applied.report.templateName}`,
       `已匹配对象：${applied.report.matched}`,
       `未匹配对象：${applied.report.unmatched.length}`,
       `匹配不确定：${applied.report.ambiguous.length}`,
-      `将修改：${applied.report.copied.map((item) => item.objectId).join(', ') || 'none'}`,
+      `重新建立组合：${applied.report.groupsRebuilt} 组`,
+      `隐藏 / 删除对象：${applied.report.hiddenApplied} 个`,
+      `将修改：${applied.report.copied.map((item) => item.objectId).join(', ') || '无'}`,
     ]
     if (!window.confirm(`${lines.join('\n')}\n\n确认只套用位置、大小和组合关系，不替换当前图的数据、颜色和文字内容？`)) return
     issueCommand({ type: 'apply-intent', objects: applied.objects })
@@ -271,11 +291,12 @@ export default function App() {
 
   async function exportSvg() {
     if (!window.vib) return
+    const currentObjects = objectsRef.current.length ? objectsRef.current : objects
     const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
     const root = doc.documentElement
     const visual = Array.from(root.children).filter((node) => !['defs', 'title', 'desc', 'metadata'].includes(node.tagName.toLowerCase()))
     visual.forEach((node, i) => {
-      const object = objects[i]
+      const object = currentObjects[i]
       if (!object) return
       const wrapper = doc.createElementNS('http://www.w3.org/2000/svg', 'g')
       wrapper.setAttribute('transform', matrixToString(object.matrix))
@@ -334,7 +355,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark"><img src={logoUrl} alt="Visual Intent Bridge logo" /></div>
-          <div><strong>Visual Intent Bridge</strong><span>视觉意图编辑器 · v0.1.1</span></div>
+          <div><strong>Visual Intent Bridge</strong><span>视觉意图编辑器 · v0.1.2</span></div>
         </div>
         <div className="toolbar">
           <button title="打开一张 SVG 图" onClick={openSvg}><FolderOpen size={14} /> 打开图</button>
@@ -398,9 +419,11 @@ export default function App() {
             filePath={filePath}
             selectedIds={selectedIds}
             onSelectionChange={setSelectedIds}
-            onObjectsChange={setObjects}
+            onObjectsChange={handleObjectsChange}
             onSelectionMetricsChange={setSelectionMetrics}
             onEdit={addEdit}
+            onRequestInspector={() => { setFocusMode(false); setInspectorOpen(true) }}
+            onRequestAI={() => { setFocusMode(false); setAiOpen(true) }}
             zoom={zoom}
             onZoomChange={setZoom}
             fitSignal={fitSignal}
@@ -535,6 +558,8 @@ export default function App() {
       {focusMode && <button className="focus-exit" onClick={() => setFocusMode(false)} title="退出专注模式（H / Esc）">H / Esc　退出专注</button>}
       {shortcutsOpen && <div className="shortcut-popover">
         <div className="shortcut-title"><strong>常用快捷键</strong><button onClick={() => setShortcutsOpen(false)}>×</button></div>
+        <div><kbd>Ctrl</kbd> + <kbd>S</kbd><span>保存当前调整</span></div>
+        <div><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd><span>保存为版式</span></div>
         <div><kbd>Ctrl</kbd> + 滚轮 <span>放大 / 缩小</span></div>
         <div><kbd>Ctrl</kbd> + <kbd>A</kbd><span>全选对象</span></div>
         <div><kbd>Ctrl</kbd> + <kbd>G</kbd><span>组合</span></div>

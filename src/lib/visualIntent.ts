@@ -92,6 +92,10 @@ export type VisualIntentTemplate = {
   source?: VisualIntentDocument['source']
   objects: IntentObject[]
   preferences: PreferenceRule[]
+  structure?: {
+    groups: { id: string; memberObjectIds: string[] }[]
+    hiddenObjectIds: string[]
+  }
 }
 
 export type TemplateApplyReport = {
@@ -100,6 +104,8 @@ export type TemplateApplyReport = {
   unmatched: string[]
   ambiguous: string[]
   copied: { objectId: string; templateObjectId: string; reason: string; transform: Matrix6 }[]
+  groupsRebuilt: number
+  hiddenApplied: number
 }
 
 export const identityMatrix = (): Matrix6 => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })
@@ -188,6 +194,13 @@ export function cloneObjects(objects: IntentObject[]) {
 }
 
 export function createTemplate(name: string, intent: VisualIntentDocument, objects: IntentObject[]): VisualIntentTemplate {
+  const groupMap = new Map<string, string[]>()
+  objects.forEach((object) => {
+    if (!object.groupId) return
+    const members = groupMap.get(object.groupId) || []
+    members.push(object.id)
+    groupMap.set(object.groupId, members)
+  })
   return {
     schema: 'visual-intent-template/v0.1',
     name,
@@ -195,6 +208,10 @@ export function createTemplate(name: string, intent: VisualIntentDocument, objec
     source: intent.source,
     objects: cloneObjects(objects),
     preferences: intent.preferences,
+    structure: {
+      groups: Array.from(groupMap.entries()).map(([id, memberObjectIds]) => ({ id, memberObjectIds })),
+      hiddenObjectIds: objects.filter((object) => object.hidden).map((object) => object.id),
+    },
   }
 }
 
@@ -203,6 +220,7 @@ export function applyTemplate(objects: IntentObject[], template: VisualIntentTem
   const copied: TemplateApplyReport['copied'] = []
   const unmatched: string[] = []
   const ambiguous: string[] = []
+  const templateToTarget = new Map<string, string>()
 
   const findMatch = (object: IntentObject) => {
     const candidates: [string, (candidate: IntentObject) => boolean][] = [
@@ -229,15 +247,55 @@ export function applyTemplate(objects: IntentObject[], template: VisualIntentTem
       return object
     }
     used.add(found.match.id)
+    templateToTarget.set(found.match.id, object.id)
     copied.push({ objectId: object.id, templateObjectId: found.match.id, reason: found.reason, transform: found.match.matrix })
     return {
       ...object,
       matrix: { ...found.match.matrix },
       hidden: found.match.hidden,
       locked: found.match.locked,
-      groupId: found.match.groupId,
+      groupId: undefined,
     }
   })
 
-  return { objects: next, report: { templateName: template.name, matched: copied.length, unmatched, ambiguous, copied } }
+  // Rebuild grouping in target-object space instead of copying stale group ids.
+  // Newer templates persist explicit structure; older templates fall back to object.groupId.
+  const templateGroups = template.structure?.groups?.length
+    ? template.structure.groups
+    : Array.from(template.objects.reduce((map, object) => {
+        if (!object.groupId) return map
+        const members = map.get(object.groupId) || []
+        members.push(object.id)
+        map.set(object.groupId, members)
+        return map
+      }, new Map<string, string[]>()).entries()).map(([id, memberObjectIds]) => ({ id, memberObjectIds }))
+
+  const targetGroupByObject = new Map<string, string>()
+  let groupsRebuilt = 0
+  templateGroups.forEach((group, index) => {
+    const matchedMembers = group.memberObjectIds.map((id) => templateToTarget.get(id)).filter((id): id is string => Boolean(id))
+    if (matchedMembers.length < 2) return
+    const targetGroupId = `template-group-${Date.now()}-${index}`
+    matchedMembers.forEach((id) => targetGroupByObject.set(id, targetGroupId))
+    groupsRebuilt += 1
+  })
+
+  const structured = next.map((object) => ({
+    ...object,
+    groupId: targetGroupByObject.get(object.id),
+  }))
+  const hiddenApplied = structured.filter((object) => object.hidden).length
+
+  return {
+    objects: structured,
+    report: {
+      templateName: template.name,
+      matched: copied.length,
+      unmatched,
+      ambiguous,
+      copied,
+      groupsRebuilt,
+      hiddenApplied,
+    },
+  }
 }

@@ -5,6 +5,9 @@ dist-electron/
 .env
 .env.local
 *.log
+.vite.*
+*.vib.json
+*.vib-template.json
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts

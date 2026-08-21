@@ -21,6 +21,8 @@ type Props = {
   onObjectsChange: (objects: IntentObject[]) => void
   onSelectionMetricsChange: (bounds: Bounds | null) => void
   onEdit: (edit: IntentEdit) => void
+  onRequestInspector?: () => void
+  onRequestAI?: () => void
   zoom: number
   onZoomChange: (zoom: number) => void
   fitSignal: number
@@ -168,6 +170,8 @@ export default function VisualCanvas({
   onObjectsChange,
   onSelectionMetricsChange,
   onEdit,
+  onRequestInspector,
+  onRequestAI,
   zoom,
   onZoomChange,
   fitSignal,
@@ -414,6 +418,7 @@ export default function VisualCanvas({
 
   function updateObjects(next: IntentObject[]) {
     objectsRef.current = next
+    onObjectsChange(next)
     setObjects(next)
     applyDomState(next)
     requestAnimationFrame(() => updateSelectionBox())
@@ -1009,6 +1014,7 @@ export default function VisualCanvas({
     selection.style.width = `${box.width}px`
     selection.style.height = `${box.height}px`
     selection.classList.toggle('compact-selection', box.width < 34 || box.height < 34)
+    selection.classList.toggle('toolbar-below', box.top - stageRect.top < 42)
     onSelectionMetricsChange(svgBox(ids))
   }
 
@@ -1039,6 +1045,17 @@ export default function VisualCanvas({
           <div ref={svgHostRef} className="svg-stage" />
           <div className="selection-box">
             <div className="selection-hit-area" onPointerDown={beginOverlayMove} title="拖动所选对象" />
+            <div className="selection-toolbar" onPointerDown={(event) => event.stopPropagation()}>
+              {selectedIds.length > 1 && !selectedIds.some((id) => objectsRef.current.find((object) => object.id === id)?.groupId) && (
+                <button type="button" onClick={() => runCommand({ id: Date.now(), type: 'group' })}>组合</button>
+              )}
+              {selectedIds.some((id) => objectsRef.current.find((object) => object.id === id)?.groupId) && (
+                <button type="button" onClick={() => runCommand({ id: Date.now(), type: 'ungroup' })}>取消组合</button>
+              )}
+              <button type="button" onClick={onRequestInspector}>属性</button>
+              <button type="button" onClick={onRequestAI}>问 AI</button>
+              <button type="button" onClick={() => runCommand({ id: Date.now(), type: 'hide' })}>隐藏</button>
+            </div>
             {handles.map((handle) => (
               <button
                 key={handle}

@@ -28,6 +28,8 @@ async function main() {
   await page.goto('http://127.0.0.1:5173/', { waitUntil: 'networkidle' })
   await page.waitForSelector('[data-vib-object="obj-2"]')
   await page.waitForTimeout(800)
+  await page.getByLabel('切换属性面板').click()
+  await page.waitForTimeout(120)
 
   await clickObject(page, 'obj-2')
   const widthBefore = Number(await page.locator('.metric-grid input').nth(2).inputValue())

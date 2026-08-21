@@ -74,6 +74,9 @@ async function main() {
 
   const zoomBefore = await page.locator('.zoom-readout').textContent()
   await page.getByTitle('放大').click()
+  await page.getByTitle('放大').click()
+  await page.getByTitle('放大').click()
+  await page.getByTitle('放大').click()
   await page.waitForTimeout(150)
   const zoomAfterIn = await page.locator('.zoom-readout').textContent()
   await page.locator('.canvas-scroll').evaluate((el) => {

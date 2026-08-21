@@ -61,7 +61,7 @@ async function main() {
     name: 'Fig3B Layout Template',
     savedAt: new Date().toISOString(),
     objects: [
-      object('fig3b-0', 0, { a: 1, b: 0, c: 0, d: 1, e: 84, f: -22 }),
+      object('fig3b-0', 0, { a: 1, b: 0, c: 0, d: 1, e: 84, f: -22 }, { groupId: 'map-layout' }),
       object('fig3b-1', 1, { a: 1.12, b: 0, c: 0, d: 1.12, e: -18, f: 33 }, { groupId: 'map-layout', locked: true }),
       object('fig3b-2', 2, { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, { hidden: true }),
     ],
@@ -103,11 +103,19 @@ async function main() {
     hasAOnlyContent: output.includes(aOnly),
     excludesBOnlyContent: !output.includes(bOnly),
     keptATextColorData: output.includes(aOnly) && !output.includes(bOnly),
+    rebuiltGroup:
+      Boolean(applied.objects[0].groupId) &&
+      applied.objects[0].groupId === applied.objects[1].groupId,
+    copiedHiddenState: applied.objects[2].hidden === true,
   }
   result.passed =
     result.report.matched === 3 &&
     result.report.unmatched.length === 0 &&
     result.report.ambiguous.length === 0 &&
+    result.report.groupsRebuilt === 1 &&
+    result.report.hiddenApplied === 1 &&
+    result.rebuiltGroup &&
+    result.copiedHiddenState &&
     result.code === 0 &&
     result.hasOutput &&
     result.hasTemplateTransform &&
