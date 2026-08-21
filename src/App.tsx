@@ -66,8 +66,8 @@ export default function App() {
   const selectedObjects = useMemo(() => objects.filter((object) => selectedIds.includes(object.id)), [objects, selectedIds])
 
   useEffect(() => {
-    window.vib?.discoverTools().then(setTools).catch(() => setTools([]))
-    window.vib?.aiStatus().then((status) => {
+    window.vib?.discoverTools?.().then(setTools).catch(() => setTools([]))
+    window.vib?.aiStatus?.().then((status) => {
       setAiStatus(status.providers)
       if (status.defaultProvider === 'ark' || status.defaultProvider === 'deepseek') setAiProvider(status.defaultProvider)
     }).catch(() => setAiStatus([]))
