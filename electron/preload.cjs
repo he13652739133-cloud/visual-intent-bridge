@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('vib', {
   openSvg: () => ipcRenderer.invoke('file:open-svg'),
-  openJson: () => ipcRenderer.invoke('file:open-json'),
+  openJson: (payload) => ipcRenderer.invoke('file:open-json', payload),
   saveSvg: (payload) => ipcRenderer.invoke('file:save-svg', payload),
   saveJson: (payload) => ipcRenderer.invoke('file:save-json', payload),
   replayR: (payload) => ipcRenderer.invoke('intent:replay-r', payload),

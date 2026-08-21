@@ -14,6 +14,15 @@ export type Bounds = {
   height: number
 }
 
+export type ObjectStyle = {
+  fontFamily?: string
+  fontSize?: number
+  textColor?: string
+  fill?: string
+  stroke?: string
+  strokeWidth?: number
+}
+
 export type IntentObject = {
   id: string
   sourceIndex: number
@@ -25,6 +34,7 @@ export type IntentObject = {
   locked: boolean
   groupId?: string
   bounds: Bounds
+  style?: ObjectStyle
 }
 
 export type IntentEditAction =
@@ -39,6 +49,7 @@ export type IntentEditAction =
   | 'lock'
   | 'unlock'
   | 'z-order'
+  | 'style'
   | 'template-apply'
 
 export type VisualIntentDocument = {
@@ -172,6 +183,7 @@ export function cloneObjects(objects: IntentObject[]) {
     ...object,
     matrix: { ...object.matrix },
     bounds: { ...object.bounds },
+    style: object.style ? { ...object.style } : undefined,
   }))
 }
 

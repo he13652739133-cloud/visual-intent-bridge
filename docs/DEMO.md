@@ -1,4 +1,4 @@
-# Demo
+# Demo / 演示
 
 ## Assets
 
@@ -7,17 +7,18 @@
 
 These are local copies of the validated R-generated SVG figure workflow used as the v0.1 reference case.
 
-## Manual Demo
+## 手动演示
 
 1. Run `npm run dev`.
-2. Click `打开 SVG` and open `demo/assets/fig3b.svg`.
+2. Click `打开图` and open `demo/assets/fig3b.svg`.
 3. Select a legend or map object, drag it, and resize with a corner handle.
 4. Multi-select objects with Ctrl/Shift or marquee.
-5. Use inspector controls for align, distribute, group, lock, hide, and layer ordering.
-6. Click `保存意图` to save a `visual-intent/v0.1` JSON file.
-7. Click `R 重放` to generate `*_layout.svg` beside the source SVG.
-8. Click `保存模板` to save a layout template.
-9. Open `demo/assets/fig3a.svg`, click `应用模板`, review the match report, then confirm.
+5. Use inspector controls for align, distribute, group, lock, hide, layer ordering, font and color.
+6. Click `保存调整` to save a `visual-intent/v0.1` JSON file.
+7. Click `R 出图` to generate `*_layout.svg` beside the source SVG.
+8. Click `保存版式` to save a layout template. The Windows save dialog shows where it will be stored.
+9. Open `demo/assets/fig3a.svg`, click `套用版式`, choose the template file, review the match report, then confirm.
+10. Try `Ctrl + mouse wheel`, `Ctrl+G`, `Ctrl+Shift+G`, `Ctrl+A`, `Alt+F10`, and `H`.
 
 ## Automated Checkpoints
 

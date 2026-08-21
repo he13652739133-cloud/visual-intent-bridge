@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Bounds, IntentEdit, IntentObject, Matrix6, VisualIntentDocument } from '../lib/visualIntent'
+import type { Bounds, IntentEdit, IntentObject, Matrix6, ObjectStyle, VisualIntentDocument } from '../lib/visualIntent'
 import { createEdit, identityMatrix, matrixToString, selectedMatrices } from '../lib/visualIntent'
 
 export type CanvasCommand =
@@ -7,8 +7,11 @@ export type CanvasCommand =
   | { id: number; type: 'distribute'; axis: 'horizontal' | 'vertical' }
   | { id: number; type: 'group' | 'ungroup' | 'lock' | 'unlock' | 'hide' | 'show' }
   | { id: number; type: 'z-order'; kind: 'forward' | 'backward' | 'front' | 'back' }
+  | { id: number; type: 'style'; patch: StylePatch; reset?: boolean }
   | { id: number; type: 'set-bounds'; bounds: Partial<Bounds>; keepRatio: boolean }
   | { id: number; type: 'apply-intent'; objects: IntentObject[] }
+
+export type StylePatch = { [K in keyof ObjectStyle]?: ObjectStyle[K] | null }
 
 type Props = {
   svgText: string
@@ -78,11 +81,11 @@ function classify(node: Element, i: number) {
   const tag = node.tagName.toLowerCase()
   const id = node.getAttribute('id')
   if (id) return id
-  if (tag === 'g' && node.querySelector('text')) return `Text / label group ${i + 1}`
-  if (tag === 'g') return `Graphic group ${i + 1}`
-  if (tag === 'path') return `Path ${i + 1}`
-  if (tag === 'rect') return `Rect ${i + 1}`
-  if (tag === 'text') return `Text ${i + 1}`
+  if (tag === 'g' && node.querySelector('text')) return `文字 / 标签组 ${i + 1}`
+  if (tag === 'g') return `图形组 ${i + 1}`
+  if (tag === 'path') return `路径 ${i + 1}`
+  if (tag === 'rect') return `矩形 ${i + 1}`
+  if (tag === 'text') return `文字 ${i + 1}`
   return `${tag} ${i + 1}`
 }
 
@@ -118,7 +121,7 @@ function parseAndWrap(svgText: string) {
       id: objectId,
       sourceIndex: i,
       sourceId: node.getAttribute('id') || undefined,
-      label: isBackground ? 'Canvas background' : label,
+      label: isBackground ? '画布背景' : label,
       tag: node.tagName.toLowerCase(),
       matrix: identityMatrix(),
       hidden: false,
@@ -138,6 +141,7 @@ function cloneSnapshot(objects: IntentObject[]): Snapshot {
     ...object,
     matrix: { ...object.matrix },
     bounds: { ...object.bounds },
+    style: object.style ? { ...object.style } : undefined,
   }))
 }
 
@@ -264,6 +268,25 @@ export default function VisualCanvas({
     return getSvg()?.querySelector(`[data-vib-object="${CSS.escape(id)}"]`) as SVGGElement | null
   }
 
+  function applyObjectStyle(wrapper: SVGGElement, style?: ObjectStyle) {
+    const textNodes = Array.from(wrapper.querySelectorAll<SVGElement>('text, tspan'))
+    const shapeNodes = Array.from(wrapper.querySelectorAll<SVGElement>('path, rect, circle, ellipse, polygon, polyline, line'))
+    const setOrClear = (node: SVGElement, property: string, value?: string | number) => {
+      if (value === undefined || value === null || value === '') node.style.removeProperty(property)
+      else node.style.setProperty(property, String(value))
+    }
+    textNodes.forEach((node) => {
+      setOrClear(node, 'font-family', style?.fontFamily)
+      setOrClear(node, 'font-size', style?.fontSize === undefined ? undefined : `${style.fontSize}px`)
+      setOrClear(node, 'fill', style?.textColor)
+    })
+    shapeNodes.forEach((node) => {
+      if (node.getAttribute('fill') !== 'none') setOrClear(node, 'fill', style?.fill)
+      setOrClear(node, 'stroke', style?.stroke)
+      setOrClear(node, 'stroke-width', style?.strokeWidth)
+    })
+  }
+
   function applyDomState(nextObjects: IntentObject[], ids = selectedRef.current) {
     const svg = getSvg()
     if (!svg) return
@@ -276,6 +299,7 @@ export default function VisualCanvas({
       wrapper.dataset.hidden = object.hidden ? 'true' : 'false'
       wrapper.style.display = object.hidden ? 'none' : ''
       wrapper.style.pointerEvents = object.hidden || object.locked ? 'none' : 'all'
+      applyObjectStyle(wrapper, object.style)
     })
   }
 
@@ -440,6 +464,20 @@ export default function VisualCanvas({
       reorderSelection(nextCommand.kind)
       return
     }
+    if (nextCommand.type === 'style') {
+      applyCommandUpdate('style', ids, (items) => items.map((object) => {
+        if (!ids.includes(object.id) || object.locked) return object
+        if (nextCommand.reset) return { ...object, style: undefined }
+        const style: ObjectStyle = { ...(object.style || {}) }
+        Object.entries(nextCommand.patch).forEach(([key, value]) => {
+          const styleKey = key as keyof ObjectStyle
+          if (value === null || value === undefined || value === '') delete style[styleKey]
+          else Object.assign(style, { [styleKey]: value })
+        })
+        return { ...object, style: Object.keys(style).length ? style : undefined }
+      }), { patch: nextCommand.patch, reset: Boolean(nextCommand.reset) }, true)
+      return
+    }
     if (nextCommand.type === 'group') {
       if (ids.length < 2) return
       const groupId = `group-${Date.now()}`
@@ -496,6 +534,7 @@ export default function VisualCanvas({
         hidden: match.hidden,
         locked: match.locked,
         groupId: match.groupId,
+        style: match.style ? { ...match.style } : undefined,
       }
     })
     updateObjects(next)
@@ -857,6 +896,41 @@ export default function VisualCanvas({
       setSelection(objectsRef.current.filter((object) => !object.hidden).map((object) => object.id))
       return
     }
+    if ((event.ctrlKey || event.metaKey) && key === 'g') {
+      event.preventDefault()
+      runCommand({ id: Date.now(), type: event.shiftKey ? 'ungroup' : 'group' })
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'f') {
+      event.preventDefault()
+      runCommand({ id: Date.now(), type: 'z-order', kind: 'front' })
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'b') {
+      event.preventDefault()
+      runCommand({ id: Date.now(), type: 'z-order', kind: 'back' })
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && (key === '+' || key === '=')) {
+      event.preventDefault()
+      onZoomChange(Math.min(3, zoom + 0.1))
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && key === '-') {
+      event.preventDefault()
+      onZoomChange(Math.max(0.2, zoom - 0.1))
+      return
+    }
+    if ((event.ctrlKey || event.metaKey) && key === '0') {
+      event.preventDefault()
+      fitCanvas()
+      return
+    }
+    if (event.altKey && event.key === 'F10') {
+      event.preventDefault()
+      window.dispatchEvent(new CustomEvent('vib:toggle-inspector'))
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       setSelection([])
@@ -924,6 +998,7 @@ export default function VisualCanvas({
     if (!selection || !stage) return
     if (!box) {
       selection.style.display = 'none'
+      selection.classList.remove('compact-selection')
       onSelectionMetricsChange(null)
       return
     }
@@ -933,17 +1008,37 @@ export default function VisualCanvas({
     selection.style.top = `${box.top - stageRect.top}px`
     selection.style.width = `${box.width}px`
     selection.style.height = `${box.height}px`
+    selection.classList.toggle('compact-selection', box.width < 34 || box.height < 34)
     onSelectionMetricsChange(svgBox(ids))
+  }
+
+  function handleWheel(event: React.WheelEvent<HTMLDivElement>) {
+    if (!event.ctrlKey && !event.metaKey) return
+    event.preventDefault()
+    const scroll = scrollRef.current
+    if (!scroll) return
+    const rect = scroll.getBoundingClientRect()
+    const localX = event.clientX - rect.left + scroll.scrollLeft
+    const localY = event.clientY - rect.top + scroll.scrollTop
+    const factor = event.deltaY < 0 ? 1.1 : 0.9
+    const nextZoom = Math.min(3, Math.max(0.2, zoom * factor))
+    const ratio = nextZoom / zoom
+    onZoomChange(nextZoom)
+    requestAnimationFrame(() => {
+      scroll.scrollLeft = localX * ratio - (event.clientX - rect.left)
+      scroll.scrollTop = localY * ratio - (event.clientY - rect.top)
+    })
   }
 
   const handles: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
   return (
-    <div ref={scrollRef} className="canvas-scroll" onPointerDown={beginDrag} onAuxClick={(event) => event.preventDefault()}>
+    <div ref={scrollRef} className="canvas-scroll" onPointerDown={beginDrag} onWheel={handleWheel} onAuxClick={(event) => event.preventDefault()}>
       <div className="canvas-pasteboard">
         <div ref={stageRef} className="svg-stage-shell" style={{ width: vbW * zoom, height: vbH * zoom }}>
           <div ref={svgHostRef} className="svg-stage" />
-          <div className="selection-box" onPointerDown={beginOverlayMove}>
+          <div className="selection-box">
+            <div className="selection-hit-area" onPointerDown={beginOverlayMove} title="拖动所选对象" />
             {handles.map((handle) => (
               <button
                 key={handle}

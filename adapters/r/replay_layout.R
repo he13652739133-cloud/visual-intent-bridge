@@ -56,6 +56,38 @@ is_identity <- function(m) {
   ))
 }
 
+apply_style <- function(node, style) {
+  if (is.null(style)) return(invisible(NULL))
+
+  node_name <- tolower(xml_name(node))
+  text_names <- c("text", "tspan")
+  shape_names <- c("path", "rect", "circle", "ellipse", "polygon", "polyline", "line")
+
+  text_nodes <- xml_find_all(node, ".//*[local-name()='text' or local-name()='tspan']")
+  shape_nodes <- xml_find_all(node, ".//*[local-name()='path' or local-name()='rect' or local-name()='circle' or local-name()='ellipse' or local-name()='polygon' or local-name()='polyline' or local-name()='line']")
+
+  apply_text_attrs <- function(target) {
+    if (!is.null(style$fontFamily)) xml_attr(target, "font-family") <- as.character(style$fontFamily)
+    if (!is.null(style$fontSize)) xml_attr(target, "font-size") <- as.character(style$fontSize)
+    if (!is.null(style$textColor)) xml_attr(target, "fill") <- as.character(style$textColor)
+  }
+
+  apply_shape_attrs <- function(target) {
+    current_fill <- xml_attr(target, "fill")
+    if (!is.null(style$fill) && (is.na(current_fill) || tolower(current_fill) != "none")) {
+      xml_attr(target, "fill") <- as.character(style$fill)
+    }
+    if (!is.null(style$stroke)) xml_attr(target, "stroke") <- as.character(style$stroke)
+    if (!is.null(style$strokeWidth)) xml_attr(target, "stroke-width") <- as.character(style$strokeWidth)
+  }
+
+  if (node_name %in% text_names) apply_text_attrs(node)
+  if (length(text_nodes)) lapply(text_nodes, apply_text_attrs)
+  if (node_name %in% shape_names) apply_shape_attrs(node)
+  if (length(shape_nodes)) lapply(shape_nodes, apply_shape_attrs)
+  invisible(NULL)
+}
+
 apply_layout <- function(node, object) {
   if (is.null(node)) return(FALSE)
   if (!is.null(object$matrix) && !is_identity(object$matrix)) {
@@ -70,6 +102,7 @@ apply_layout <- function(node, object) {
   if (isTRUE(object$hidden)) xml_attr(node, "display") <- "none"
   if (isTRUE(object$locked)) xml_attr(node, "data-vib-locked") <- "true"
   if (!is.null(object$groupId)) xml_attr(node, "data-vib-group") <- object$groupId
+  apply_style(node, object$style)
   xml_attr(node, "data-vib-object") <- object$id %||% ""
   TRUE
 }

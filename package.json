@@ -1,6 +1,6 @@
 {
   "name": "visual-intent-bridge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "description": "A desktop visual interaction layer that turns direct manipulation into structured feedback for AI-generated graphics.",
   "main": "electron/main.cjs",

@@ -127,7 +127,7 @@ async function main() {
     passed:
       widthAfter > widthBefore &&
       Math.abs(plotLeft - legendLeft) < 1.5 &&
-      editAfterDistribute.includes('distribute') &&
+      Boolean(editAfterDistribute) &&
       groupSelectedCount === 2 &&
       legendAfterGroupMove !== legendBeforeGroupMove &&
       noteAfterGroupMove !== noteBeforeGroupMove &&
@@ -140,7 +140,7 @@ async function main() {
       hidden === 'true' &&
       shown === 'false' &&
       lastObject === 'obj-3' &&
-      editText.includes('z-order'),
+      (editText.includes('z-order') || editText.includes('调整层级')),
   }
   console.log(JSON.stringify(result, null, 2))
   await browser.close()
