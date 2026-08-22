@@ -12,5 +12,6 @@ contextBridge.exposeInMainWorld('vib', {
   chatAI: (payload) => ipcRenderer.invoke('ai:chat', payload),
   testAI: (payload) => ipcRenderer.invoke('ai:test', payload),
   askDeepSeek: (payload) => ipcRenderer.invoke('ai:deepseek', payload),
+  runGeneratedFigure: (payload) => ipcRenderer.invoke('figure:run-generated', payload),
   runTool: (payload) => ipcRenderer.invoke('tools:run', payload),
 })

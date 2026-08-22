@@ -31,9 +31,10 @@ interface Window {
     }) => Promise<{ code: number; stdout: string; stderr: string; sourcePath: string; intentPath: string; outputPath: string }>
     discoverTools: () => Promise<ToolInfo[]>
     aiStatus: () => Promise<{ defaultProvider: string; providers: AiProviderStatus[] }>
-    chatAI: (payload: { provider: string; messages: { role: string; content: string }[]; maxTokens?: number; temperature?: number; jsonMode?: boolean }) => Promise<{ provider: string; model: string; content: string; usage?: unknown; finishReason?: string }>
+    chatAI: (payload: { provider: string; messages: { role: string; content: string }[]; maxTokens?: number; temperature?: number; jsonMode?: boolean; thinking?: 'enabled' | 'disabled' }) => Promise<{ provider: string; model: string; content: string; usage?: unknown; finishReason?: string; thinking?: string }>
     testAI: (payload: { provider: string }) => Promise<{ provider: string; model: string; content: string; usage?: unknown }>
     askDeepSeek: (payload: { messages: { role: string; content: string }[] }) => Promise<string>
+    runGeneratedFigure: (payload: { backend: 'r' | 'python'; code: string; filename?: string; title?: string }) => Promise<{ code: number; stdout: string; stderr: string; backend: string; outputPath: string; scriptPath: string; jobDir: string; content: string }>
     runTool: (payload: { executable: string; args?: string[]; cwd?: string }) => Promise<{ code: number; stdout: string; stderr: string }>
   }
 }

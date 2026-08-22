@@ -65,12 +65,13 @@ function runVersion(executable, args) {
   })
 }
 
-function runChild(executable, args, cwd) {
+function runChild(executable, args, cwd, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args || [], {
       cwd: cwd || process.cwd(),
       windowsHide: true,
       shell: false,
+      env: options.env || process.env,
     })
     let stdout = ''
     let stderr = ''
@@ -132,21 +133,26 @@ async function callChatProvider(provider, messages, options = {}) {
   const env = await loadLocalEnv()
   const config = providerConfig(env, provider || env.AI_PROVIDER || 'deepseek')
   if (!config.apiKey) throw new Error(`${config.label} API key 未配置`)
-  const perform = async (maxTokens) => {
+  const perform = async (maxTokens, jsonMode = Boolean(options.jsonMode)) => {
+    const thinking = options.thinking === 'enabled' ? 'enabled' : 'disabled'
+    const body = {
+      model: options.model || config.model,
+      messages,
+      max_tokens: maxTokens,
+      stream: false,
+      ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      ...(config.provider === 'deepseek' ? { thinking: { type: thinking } } : {}),
+    }
+    if (!(config.provider === 'deepseek' && thinking === 'enabled')) {
+      body.temperature = options.temperature ?? 0.2
+    }
     const response = await fetch(chatEndpoint(config.baseUrl), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.apiKey}`,
       },
-      body: JSON.stringify({
-        model: options.model || config.model,
-        messages,
-        temperature: options.temperature ?? 0.2,
-        max_tokens: maxTokens,
-        stream: false,
-        ...(options.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-      }),
+      body: JSON.stringify(body),
     })
     const text = await response.text()
     if (!response.ok) throw new Error(`${config.label} HTTP ${response.status}: ${text.slice(0, 500)}`)
@@ -155,8 +161,12 @@ async function callChatProvider(provider, messages, options = {}) {
   const initialMaxTokens = options.maxTokens ?? (options.jsonMode ? 1200 : 700)
   let json = await perform(initialMaxTokens)
   let content = json.choices?.[0]?.message?.content || ''
-  if (!content.trim() && json.choices?.[0]?.finish_reason === 'length') {
+  if (!content.trim()) {
     json = await perform(Math.max(initialMaxTokens * 2, 1800))
+    content = json.choices?.[0]?.message?.content || ''
+  }
+  if (!content.trim() && options.jsonMode) {
+    json = await perform(Math.max(initialMaxTokens * 2, 1800), false)
     content = json.choices?.[0]?.message?.content || ''
   }
   return {
@@ -165,16 +175,27 @@ async function callChatProvider(provider, messages, options = {}) {
     content,
     usage: json.usage,
     finishReason: json.choices?.[0]?.finish_reason,
+    thinking: options.thinking === 'enabled' ? 'enabled' : 'disabled',
   }
 }
 
-async function discoverTools() {
+function safeStem(value) {
+  return String(value || 'figure')
+    .replace(/\.svg$/i, '')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64) || 'figure'
+}
+
+function toolChecks() {
   const home = os.homedir()
-  const checks = [
+  return [
     {
       id: 'python',
       name: 'Python',
-      pathNames: ['python', 'py'],
+      pathNames: ['py', 'python'],
       candidates: [
         path.join(home, 'AppData/Local/Programs/Python/Python313/python.exe'),
         'C:/Python313/python.exe',
@@ -213,12 +234,47 @@ async function discoverTools() {
       versionArgs: ['--version'],
     },
   ]
+}
 
+async function discoverTool(id, withVersion = true) {
+  const check = toolChecks().find((item) => item.id === id)
+  if (!check) return null
+  const executable = await findExecutable(check.candidates, check.pathNames)
+  const version = executable && withVersion ? await runVersion(executable, check.versionArgs) : null
+  return { ...check, executable, version, available: Boolean(executable) }
+}
+
+async function runGeneratedFigure(payload) {
+  const backend = payload?.backend === 'python' ? 'python' : 'r'
+  const code = String(payload?.code || '')
+  if (!code.trim()) throw new Error('AI 没有提供可执行的绘图代码')
+  const tool = await discoverTool(backend, false)
+  if (!tool?.executable) throw new Error(`本机未发现 ${backend === 'r' ? 'R' : 'Python'}`)
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').replace('Z', '')
+  const stem = safeStem(payload?.filename || payload?.title || 'ai-figure')
+  const jobDir = path.join(PROJECT_ROOT, 'outcome', `${stamp}_${stem}`)
+  await fs.mkdir(jobDir, { recursive: true })
+  const outputPath = path.join(jobDir, `${stem}.svg`)
+  const scriptPath = path.join(jobDir, backend === 'r' ? 'figure.R' : 'figure.py')
+  await fs.writeFile(scriptPath, code, 'utf8')
+  const env = { ...process.env, VIB_OUTPUT_PATH: outputPath, VIB_OUTCOME_DIR: jobDir }
+  const result = await runChild(tool.executable, [scriptPath], jobDir, { env })
+  let content = ''
+  try {
+    content = await fs.readFile(outputPath, 'utf8')
+  } catch {
+    throw new Error(`${backend === 'r' ? 'R' : 'Python'} 已运行，但没有生成 SVG。\n${result.stderr || result.stdout}`)
+  }
+  if (!/<svg[\s>]/i.test(content)) throw new Error('生成文件不是有效 SVG')
+  return { ...result, backend, outputPath, scriptPath, jobDir, content }
+}
+
+async function discoverTools() {
   const tools = []
-  for (const check of checks) {
-    const executable = await findExecutable(check.candidates, check.pathNames)
-    const version = executable ? await runVersion(executable, check.versionArgs) : null
-    tools.push({ ...check, executable, version, available: Boolean(executable) })
+  for (const check of toolChecks()) {
+    const discovered = await discoverTool(check.id, true)
+    if (discovered) tools.push(discovered)
   }
   return tools
 }
@@ -294,9 +350,8 @@ ipcMain.handle('ai:status', async () => {
 ipcMain.handle('intent:replay-r', async (_event, payload) => {
   if (!payload?.sourceSvgPath) throw new Error('缺少 sourceSvgPath')
   if (!payload?.intent) throw new Error('缺少 Visual Intent')
-  const tools = await discoverTools()
-  const r = tools.find((tool) => tool.id === 'r' && tool.executable)
-  if (!r) throw new Error('未发现 Rscript，无法执行 R replay')
+  const r = await discoverTool('r', false)
+  if (!r?.executable) throw new Error('未发现 Rscript，无法执行 R replay')
   const sourceSvgPath = payload.sourceSvgPath
   const sourceDir = path.dirname(sourceSvgPath)
   const sourceBase = path.basename(sourceSvgPath, path.extname(sourceSvgPath))
@@ -319,6 +374,10 @@ ipcMain.handle('ai:test', async (_event, payload) => {
 ipcMain.handle('ai:deepseek', async (_event, payload) => {
   const result = await callChatProvider('deepseek', payload?.messages || [], payload || {})
   return result.content
+})
+
+ipcMain.handle('figure:run-generated', async (_event, payload) => {
+  return runGeneratedFigure(payload)
 })
 
 ipcMain.handle('tools:run', async (_event, payload) => {
