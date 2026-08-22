@@ -30,6 +30,7 @@ export type GeometryOverride = {
 export type IntentObject = {
   id: string
   sourceIndex: number
+  sourcePath?: number[]
   sourceId?: string
   label: string
   tag: string
@@ -42,6 +43,10 @@ export type IntentObject = {
   geometry?: GeometryOverride
   identityKeys?: string[]
   semanticRole?: string
+  semanticGroupId?: string
+  interactionRole?: 'background' | 'data' | 'text' | 'grid' | 'frame' | 'other'
+  textContent?: string
+  textMode?: 'text' | 'glyph'
 }
 
 export type IntentEditAction =
@@ -201,6 +206,7 @@ export function cloneObjects(objects: IntentObject[]) {
     style: object.style ? { ...object.style } : undefined,
     geometry: object.geometry ? { ...object.geometry } : undefined,
     identityKeys: object.identityKeys ? [...object.identityKeys] : undefined,
+    sourcePath: object.sourcePath ? [...object.sourcePath] : undefined,
   }))
 }
 

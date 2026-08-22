@@ -48,6 +48,18 @@ find_by_source_id <- function(root, source_id) {
   if (length(matches)) matches[[1]] else NULL
 }
 
+find_by_source_path <- function(root, source_path) {
+  if (is.null(source_path) || !length(source_path)) return(NULL)
+  node <- root
+  for (raw_index in source_path) {
+    index <- as.integer(raw_index) + 1L
+    children <- xml_children(node)
+    if (is.na(index) || index < 1L || index > length(children)) return(NULL)
+    node <- children[[index]]
+  }
+  node
+}
+
 is_identity <- function(m) {
   isTRUE(all.equal(
     c(as.numeric(m$a %||% 1), as.numeric(m$b %||% 0), as.numeric(m$c %||% 0), as.numeric(m$d %||% 1), as.numeric(m$e %||% 0), as.numeric(m$f %||% 0)),
@@ -64,6 +76,7 @@ apply_style <- function(node, style) {
   shape_names <- c("path", "rect", "circle", "ellipse", "polygon", "polyline", "line")
 
   text_nodes <- xml_find_all(node, ".//*[local-name()='text' or local-name()='tspan']")
+  use_nodes <- xml_find_all(node, ".//*[local-name()='use']")
   shape_nodes <- xml_find_all(node, ".//*[local-name()='path' or local-name()='rect' or local-name()='circle' or local-name()='ellipse' or local-name()='polygon' or local-name()='polyline' or local-name()='line']")
 
   apply_text_attrs <- function(target) {
@@ -83,6 +96,9 @@ apply_style <- function(node, style) {
 
   if (node_name %in% text_names) apply_text_attrs(node)
   if (length(text_nodes)) lapply(text_nodes, apply_text_attrs)
+  if (!length(text_nodes) && length(use_nodes) && !is.null(style$textColor)) {
+    xml_attr(node, "fill") <- as.character(style$textColor)
+  }
   if (node_name %in% shape_names) apply_shape_attrs(node)
   if (length(shape_nodes)) lapply(shape_nodes, apply_shape_attrs)
   invisible(NULL)
@@ -165,7 +181,8 @@ applied <- 0L
 unmatched <- character()
 
 for (object in intent$objects) {
-  node <- find_by_source_id(root, object$sourceId)
+  node <- find_by_source_path(root, object$sourcePath)
+  if (is.null(node)) node <- find_by_source_id(root, object$sourceId)
   if (is.null(node)) {
     source_index <- as.integer(object$sourceIndex %||% NA_integer_) + 1L
     if (!is.na(source_index) && source_index >= 1L && source_index <= length(visual)) {

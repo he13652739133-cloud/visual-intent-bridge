@@ -1,6 +1,12 @@
 import type { IntentObject } from './visualIntent'
 
-const IGNORED_ROOT_TAGS = new Set(['defs', 'title', 'desc', 'metadata'])
+const NON_VISUAL_TAGS = new Set(['defs', 'title', 'desc', 'metadata', 'style', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'pattern', 'symbol'])
+const LEAF_VISUAL_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'image', 'foreignobject'])
+
+export type EditableSvgNode = {
+  node: Element
+  sourcePath: number[]
+}
 
 function hashString(input: string) {
   let hash = 2166136261
@@ -13,6 +19,74 @@ function hashString(input: string) {
 
 function normalized(value?: string | null) {
   return (value || '').replace(/\s+/g, ' ').trim()
+}
+
+function childIndex(node: Element) {
+  const parent = node.parentElement
+  if (!parent) return -1
+  return Array.from(parent.children).indexOf(node)
+}
+
+function pathFromRoot(node: Element, root: Element) {
+  const out: number[] = []
+  let current: Element | null = node
+  while (current && current !== root) {
+    const index = childIndex(current)
+    if (index < 0) return []
+    out.unshift(index)
+    current = current.parentElement
+  }
+  return current === root ? out : []
+}
+
+function isGlyphGroup(node: Element) {
+  if (node.tagName.toLowerCase() !== 'g') return false
+  const children = Array.from(node.children)
+  return children.length > 0 && children.every((child) => child.tagName.toLowerCase() === 'use')
+}
+
+function isSingleClippedShapeGroup(node: Element) {
+  if (node.tagName.toLowerCase() !== 'g' || !node.getAttribute('clip-path')) return false
+  const visualChildren = Array.from(node.children).filter((child) => !NON_VISUAL_TAGS.has(child.tagName.toLowerCase()))
+  return visualChildren.length === 1 && LEAF_VISUAL_TAGS.has(visualChildren[0].tagName.toLowerCase())
+}
+
+/**
+ * Returns the objects a human should be able to select/edit.
+ *
+ * Base R svg() usually emits root-level paths and glyph <g><use/></g> blocks,
+ * while svglite wraps most artwork in nested clipped groups.  Treating only
+ * root children as objects makes svglite one giant uneditable object, so this
+ * walker keeps glyph groups intact but descends through layout/container groups.
+ */
+export function collectEditableSvgNodes(root: Element): EditableSvgNode[] {
+  const out: EditableSvgNode[] = []
+  const visit = (node: Element) => {
+    const tag = node.tagName.toLowerCase()
+    if (NON_VISUAL_TAGS.has(tag)) return
+    if (isGlyphGroup(node) || isSingleClippedShapeGroup(node)) {
+      out.push({ node, sourcePath: pathFromRoot(node, root) })
+      return
+    }
+    if (LEAF_VISUAL_TAGS.has(tag)) {
+      out.push({ node, sourcePath: pathFromRoot(node, root) })
+      return
+    }
+    Array.from(node.children).forEach(visit)
+  }
+  Array.from(root.children).forEach(visit)
+  return out
+}
+
+export function nodeAtSourcePath(root: Element, sourcePath?: number[]) {
+  if (!sourcePath?.length) return null
+  let current: Element = root
+  for (const index of sourcePath) {
+    const next = current.children.item(index)
+    if (!next) return null
+    current = next
+  }
+  return current
 }
 
 function hrefOf(node: Element) {
@@ -53,6 +127,26 @@ export function identityForNode(node: Element, index: number) {
     keys.push(`rect:${hashString(attrs)}`)
   }
 
+  if (tag === 'line') {
+    const attrs = ['x1', 'y1', 'x2', 'y2'].map((name) => `${name}:${normalized(node.getAttribute(name))}`).join('|')
+    keys.push(`line:${hashString(attrs)}`)
+  }
+
+  if (tag === 'circle') {
+    const attrs = ['cx', 'cy', 'r'].map((name) => `${name}:${normalized(node.getAttribute(name))}`).join('|')
+    keys.push(`circle:${hashString(attrs)}`)
+  }
+
+  if (tag === 'ellipse') {
+    const attrs = ['cx', 'cy', 'rx', 'ry'].map((name) => `${name}:${normalized(node.getAttribute(name))}`).join('|')
+    keys.push(`ellipse:${hashString(attrs)}`)
+  }
+
+  if (tag === 'polyline' || tag === 'polygon') {
+    const points = normalized(node.getAttribute('points'))
+    if (points) keys.push(`${tag}:${hashString(points)}`)
+  }
+
   const descendantPaths = Array.from(node.querySelectorAll('path'))
   if (descendantPaths.length) {
     const pathDs = descendantPaths.map((path) => normalized(path.getAttribute('d'))).filter(Boolean)
@@ -77,6 +171,9 @@ export function identityForNode(node: Element, index: number) {
   else if (tag === 'g' && uses.length) semanticRole = '文字 / 标签'
   else if (tag === 'path') semanticRole = '路径图形'
   else if (tag === 'rect') semanticRole = '矩形'
+  else if (tag === 'line' || tag === 'polyline') semanticRole = '线条'
+  else if (tag === 'circle' || tag === 'ellipse') semanticRole = '数据点 / 圆形'
+  else if (tag === 'text') semanticRole = '文字 / 标签'
 
   return { identityKeys: Array.from(new Set(keys)), semanticRole }
 }
@@ -85,15 +182,19 @@ export function enrichObjectsWithSvgIdentity(svgText: string, objects: IntentObj
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
   const root = doc.documentElement
   if (root.querySelector('parsererror')) return objects
-  const visual = Array.from(root.children).filter((node) => !IGNORED_ROOT_TAGS.has(node.tagName.toLowerCase()))
+  const editable = collectEditableSvgNodes(root)
   return objects.map((object) => {
-    const node = visual[object.sourceIndex]
+    const node = object.sourcePath?.length
+      ? nodeAtSourcePath(root, object.sourcePath)
+      : editable[object.sourceIndex]?.node
     if (!node) return object
     const identity = identityForNode(node, object.sourceIndex)
     return {
       ...object,
+      sourcePath: object.sourcePath?.length ? object.sourcePath : editable[object.sourceIndex]?.sourcePath,
       identityKeys: object.identityKeys?.length ? object.identityKeys : identity.identityKeys,
       semanticRole: object.semanticRole || identity.semanticRole,
+      textContent: object.textContent || normalized(node.textContent) || undefined,
     }
   })
 }

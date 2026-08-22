@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Bounds, GeometryOverride, IntentEdit, IntentObject, Matrix6, ObjectStyle, VisualIntentDocument } from '../lib/visualIntent'
 import { applyIntentSnapshot, createEdit, identityMatrix, matrixToString, selectedMatrices } from '../lib/visualIntent'
-import { identityForNode } from '../lib/svgIdentity'
+import { collectEditableSvgNodes, identityForNode } from '../lib/svgIdentity'
 
 export type CanvasCommand =
   | { id: number; type: 'align'; kind: 'left' | 'right' | 'top' | 'bottom' | 'cx' | 'cy' }
@@ -19,6 +19,9 @@ export type AiCanvasAction =
   | { type: 'style'; patch: StylePatch }
   | { type: 'shape'; shape: 'circle' }
   | { type: 'group' | 'ungroup' | 'hide' | 'show' | 'lock' | 'unlock' }
+  | { type: 'align'; kind: 'left' | 'right' | 'top' | 'bottom' | 'cx' | 'cy' }
+  | { type: 'distribute'; axis: 'horizontal' | 'vertical' }
+  | { type: 'z-order'; kind: 'forward' | 'backward' | 'front' | 'back' }
 
 export type StylePatch = { [K in keyof ObjectStyle]?: ObjectStyle[K] | null }
 
@@ -86,7 +89,6 @@ type CanvasAction = MoveAction | ResizeAction | PanAction | MarqueeAction
 type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 
 const NS = 'http://www.w3.org/2000/svg'
-const IGNORED_ROOT_TAGS = new Set(['defs', 'title', 'desc', 'metadata'])
 
 function classify(node: Element, i: number) {
   const tag = node.tagName.toLowerCase()
@@ -100,6 +102,83 @@ function classify(node: Element, i: number) {
   return `${tag} ${i + 1}`
 }
 
+function svgNumber(node: Element, name: string, fallback = 0) {
+  const value = Number.parseFloat(node.getAttribute(name) || '')
+  return Number.isFinite(value) ? value : fallback
+}
+
+function styleValue(node: Element, property: string) {
+  const direct = node.getAttribute(property)
+  if (direct) return direct
+  const style = node.getAttribute('style') || ''
+  const match = style.match(new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'i'))
+  return match?.[1]?.trim() || ''
+}
+
+function colorChannels(value?: string | null) {
+  const text = (value || '').trim().toLowerCase()
+  if (!text || text === 'none' || text === 'transparent') return null
+  if (text === 'white') return [255, 255, 255]
+  if (text === 'black') return [0, 0, 0]
+  const rgb = text.match(/rgba?\(([^)]+)\)/)
+  if (rgb) {
+    const parts = rgb[1].split(',').slice(0, 3).map((part) => {
+      const trimmed = part.trim()
+      const number = Number.parseFloat(trimmed)
+      return trimmed.includes('%') ? number * 2.55 : number
+    })
+    if (parts.every(Number.isFinite)) return parts as [number, number, number]
+  }
+  const hex = text.match(/^#([0-9a-f]{6})$/i)
+  if (hex) return [0, 2, 4].map((i) => Number.parseInt(hex[1].slice(i, i + 2), 16)) as [number, number, number]
+  const shortHex = text.match(/^#([0-9a-f]{3})$/i)
+  if (shortHex) return shortHex[1].split('').map((part) => Number.parseInt(part + part, 16)) as [number, number, number]
+  return null
+}
+
+function isNeutralColor(value?: string | null) {
+  const channels = colorChannels(value)
+  if (!channels) return true
+  return Math.max(...channels) - Math.min(...channels) < 18
+}
+
+function dataColorKey(node: Element) {
+  const tag = node.tagName.toLowerCase()
+  if (!['path', 'line', 'polyline', 'circle', 'ellipse', 'polygon'].includes(tag)) return ''
+  const stroke = styleValue(node, 'stroke')
+  const fill = styleValue(node, 'fill')
+  if (stroke && stroke !== 'none' && !isNeutralColor(stroke)) return stroke.trim().toLowerCase()
+  if (fill && fill !== 'none' && !isNeutralColor(fill)) return fill.trim().toLowerCase()
+  return ''
+}
+
+function isVisibleLightFill(node: Element) {
+  const fill = styleValue(node, 'fill')
+  const channels = colorChannels(fill)
+  if (!channels) return false
+  return channels.every((value) => value >= 238)
+}
+
+function rectCoverageRole(node: Element, viewX: number, viewY: number, viewWidth: number, viewHeight: number) {
+  if (node.tagName.toLowerCase() !== 'rect') return null
+  const widthAttr = node.getAttribute('width') || ''
+  const heightAttr = node.getAttribute('height') || ''
+  if (widthAttr.trim() === '100%' && heightAttr.trim() === '100%' && isVisibleLightFill(node)) return 'canvas'
+  const x = svgNumber(node, 'x')
+  const y = svgNumber(node, 'y')
+  const width = svgNumber(node, 'width')
+  const height = svgNumber(node, 'height')
+  if (!width || !height || !isVisibleLightFill(node)) return null
+  const coversCanvas =
+    x <= viewX + viewWidth * 0.03 &&
+    y <= viewY + viewHeight * 0.03 &&
+    x + width >= viewX + viewWidth * 0.97 &&
+    y + height >= viewY + viewHeight * 0.97
+  if (coversCanvas) return 'canvas'
+  const ratio = (width * height) / Math.max(1, viewWidth * viewHeight)
+  return ratio >= 0.22 ? 'panel' : null
+}
+
 function parseAndWrap(svgText: string) {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
   const root = doc.documentElement as unknown as SVGSVGElement
@@ -109,9 +188,26 @@ function parseAndWrap(svgText: string) {
     const height = Number.parseFloat(root.getAttribute('height') || '640')
     root.setAttribute('viewBox', `0 0 ${width || 960} ${height || 640}`)
   }
-  const [, , viewWidth = 960, viewHeight = 640] = (root.getAttribute('viewBox') || '0 0 960 640').split(/\s+/).map(Number)
-  const visual = Array.from(root.children).filter((node) => !IGNORED_ROOT_TAGS.has(node.tagName.toLowerCase()))
+  const [viewX = 0, viewY = 0, viewWidth = 960, viewHeight = 640] = (root.getAttribute('viewBox') || '0 0 960 640').split(/\s+/).map(Number)
+  const editable = collectEditableSvgNodes(root)
+  const visual = editable.map((item) => item.node)
   const objects: IntentObject[] = []
+
+  const colorMembers = new Map<string, number[]>()
+  visual.forEach((node, index) => {
+    const color = dataColorKey(node)
+    if (!color) return
+    colorMembers.set(color, [...(colorMembers.get(color) || []), index])
+  })
+  const seriesKeys = new Map<string, string>()
+  const seriesLabels = new Map<string, number>()
+  let seriesNo = 0
+  colorMembers.forEach((members, color) => {
+    if (members.length < 2) return
+    seriesNo += 1
+    seriesKeys.set(color, `data-series-${seriesNo}`)
+    seriesLabels.set(color, seriesNo)
+  })
 
   visual.forEach((node, i) => {
     const wrapper = doc.createElementNS(NS, 'g')
@@ -123,26 +219,67 @@ function parseAndWrap(svgText: string) {
     wrapper.setAttribute('class', 'vib-object')
     node.replaceWith(wrapper)
     wrapper.appendChild(node)
-    const isBackground =
-      node.tagName.toLowerCase() === 'rect' &&
-      Number.parseFloat(node.getAttribute('x') || '0') === 0 &&
-      Number.parseFloat(node.getAttribute('y') || '0') === 0 &&
-      Number.parseFloat(node.getAttribute('width') || '0') >= viewWidth &&
-      Number.parseFloat(node.getAttribute('height') || '0') >= viewHeight
+    const backgroundKind = rectCoverageRole(node, viewX, viewY, viewWidth, viewHeight)
+    const color = dataColorKey(node)
+    const semanticGroupId = color ? seriesKeys.get(color) : undefined
+    const isData = Boolean(semanticGroupId)
+    const hasLiveText = node.tagName.toLowerCase() === 'text' || node.querySelector('text') !== null
+    const hasGlyphText = !hasLiveText && node.querySelector('use') !== null
+    const isText = hasLiveText || hasGlyphText
+    const isGrid = Boolean(node.getAttribute('clip-path')) && (() => {
+      const candidate = node.tagName.toLowerCase() === 'g' ? node.querySelector('path, line') : node
+      const stroke = candidate ? styleValue(candidate, 'stroke') : ''
+      return Boolean(stroke && isNeutralColor(stroke) && (candidate?.getAttribute('stroke-dasharray') || candidate?.getAttribute('style')?.includes('dash')))
+    })()
+    const interactionRole: IntentObject['interactionRole'] = backgroundKind
+      ? 'background'
+      : isData
+        ? 'data'
+        : isText
+          ? 'text'
+          : isGrid
+            ? 'grid'
+          : 'other'
+    wrapper.dataset.vibRole = interactionRole
+    if (semanticGroupId) wrapper.dataset.vibSemanticGroup = semanticGroupId
+
+    if (isData && ['path', 'line', 'polyline', 'circle', 'ellipse', 'polygon'].includes(node.tagName.toLowerCase())) {
+      const proxy = node.cloneNode(false) as SVGElement
+      proxy.removeAttribute('id')
+      proxy.removeAttribute('style')
+      proxy.setAttribute('data-vib-hit-proxy', 'true')
+      proxy.setAttribute('fill', 'transparent')
+      proxy.setAttribute('fill-opacity', '0')
+      proxy.setAttribute('stroke', 'transparent')
+      proxy.setAttribute('stroke-opacity', '0')
+      proxy.setAttribute('stroke-width', String(Math.max(12, Number.parseFloat(styleValue(node, 'stroke-width') || '1') + 10)))
+      proxy.setAttribute('pointer-events', 'stroke')
+      wrapper.appendChild(proxy)
+    }
+
     objects.push({
       id: objectId,
       sourceIndex: i,
+      sourcePath: editable[i]?.sourcePath,
       sourceId: node.getAttribute('id') || undefined,
-      label: isBackground ? '画布背景' : label,
+      label: backgroundKind === 'canvas' ? '画布背景' : backgroundKind === 'panel' ? '面板背景' : isData ? `数据系列 ${seriesLabels.get(color) || 1} · ${label}` : label,
       tag: node.tagName.toLowerCase(),
       matrix: identityMatrix(),
       hidden: false,
-      locked: isBackground,
+      locked: Boolean(backgroundKind),
       bounds: { x: 0, y: 0, width: 0, height: 0 },
       identityKeys: identity.identityKeys,
-      semanticRole: identity.semanticRole,
+      semanticRole: backgroundKind === 'canvas' ? '画布背景' : backgroundKind === 'panel' ? '面板背景' : isData ? '数据系列' : identity.semanticRole,
+      semanticGroupId,
+      interactionRole,
+      textContent: node.textContent?.replace(/\s+/g, ' ').trim() || undefined,
+      textMode: hasLiveText ? 'text' : hasGlyphText ? 'glyph' : undefined,
     })
   })
+
+  const firstObject = Array.from(root.children).find((child) => child.hasAttribute('data-vib-object')) || null
+  const backgroundWrappers = Array.from(root.children).filter((child) => child.getAttribute('data-vib-role') === 'background')
+  if (firstObject) backgroundWrappers.reverse().forEach((wrapper) => root.insertBefore(wrapper, firstObject))
 
   root.removeAttribute('width')
   root.removeAttribute('height')
@@ -158,6 +295,7 @@ function cloneSnapshot(objects: IntentObject[]): Snapshot {
     style: object.style ? { ...object.style } : undefined,
     geometry: object.geometry ? { ...object.geometry } : undefined,
     identityKeys: object.identityKeys ? [...object.identityKeys] : undefined,
+    sourcePath: object.sourcePath ? [...object.sourcePath] : undefined,
   }))
 }
 
@@ -350,7 +488,10 @@ export default function VisualCanvas({
 
   function applyObjectStyle(wrapper: SVGGElement, style?: ObjectStyle) {
     const textNodes = Array.from(wrapper.querySelectorAll<SVGElement>('text, tspan'))
+    const useNodes = Array.from(wrapper.querySelectorAll<SVGElement>('use'))
     const shapeNodes = Array.from(wrapper.querySelectorAll<SVGElement>('path, rect, circle, ellipse, polygon, polyline, line'))
+      .filter((node) => !node.hasAttribute('data-vib-hit-proxy'))
+    const source = wrapper.firstElementChild as SVGElement | null
     const setOrClear = (node: SVGElement, property: string, value?: string | number) => {
       if (value === undefined || value === null || value === '') node.style.removeProperty(property)
       else node.style.setProperty(property, String(value))
@@ -360,6 +501,11 @@ export default function VisualCanvas({
       setOrClear(node, 'font-size', style?.fontSize === undefined ? undefined : `${style.fontSize}px`)
       setOrClear(node, 'fill', style?.textColor)
     })
+    if (!textNodes.length && useNodes.length && source) {
+      // Base R svg() often converts text to glyph <use> nodes. The font face/size
+      // cannot be reconstructed reliably, but color still inherits from the group.
+      setOrClear(source, 'fill', style?.textColor)
+    }
     shapeNodes.forEach((node) => {
       if (node.getAttribute('fill') !== 'none') setOrClear(node, 'fill', style?.fill)
       setOrClear(node, 'stroke', style?.stroke)
@@ -378,7 +524,11 @@ export default function VisualCanvas({
       wrapper.dataset.locked = object.locked ? 'true' : 'false'
       wrapper.dataset.hidden = object.hidden ? 'true' : 'false'
       wrapper.style.display = object.hidden ? 'none' : ''
-      wrapper.style.pointerEvents = object.hidden || object.locked ? 'none' : 'all'
+      wrapper.style.pointerEvents = object.hidden || object.locked
+        ? 'none'
+        : object.interactionRole === 'text'
+          ? 'bounding-box'
+          : 'visiblePainted'
       applyGeometryOverride(wrapper, object.geometry, object.bounds)
       applyObjectStyle(wrapper, object.style)
     })
@@ -392,7 +542,14 @@ export default function VisualCanvas({
       if (!wrapper) return object
       try {
         const box = wrapper.getBBox()
-        return { ...object, bounds: { x: box.x, y: box.y, width: box.width, height: box.height } }
+        let semanticRole = object.semanticRole
+        if (object.interactionRole === 'text') {
+          if (box.y < vbH * 0.16 && box.width > vbW * 0.045) semanticRole = '图内标题'
+          else if (box.y > vbH * 0.82) semanticRole = '横轴文字'
+          else if (box.x < vbW * 0.12) semanticRole = '纵轴文字'
+          else semanticRole = semanticRole || '文字 / 标签'
+        }
+        return { ...object, semanticRole, bounds: { x: box.x, y: box.y, width: box.width, height: box.height } }
       } catch {
         return object
       }
@@ -448,7 +605,7 @@ export default function VisualCanvas({
     ids.forEach((id) => {
       const object = objectsRef.current.find((item) => item.id === id)
       if (!object || object.hidden) return
-      const key = object.groupId || object.id
+      const key = object.groupId || object.semanticGroupId || object.id
       units.set(key, [...(units.get(key) || []), id])
     })
     return Array.from(units.entries())
@@ -459,7 +616,11 @@ export default function VisualCanvas({
   function selectedWithGroup(id: string, additive: boolean) {
     const object = objectsRef.current.find((item) => item.id === id)
     if (!object) return selectedRef.current
-    const groupIds = object.groupId ? objectsRef.current.filter((item) => item.groupId === object.groupId).map((item) => item.id) : [id]
+    const groupIds = object.groupId
+      ? objectsRef.current.filter((item) => item.groupId === object.groupId).map((item) => item.id)
+      : object.semanticGroupId
+        ? objectsRef.current.filter((item) => item.semanticGroupId === object.semanticGroupId && !item.hidden).map((item) => item.id)
+        : [id]
     if (!additive) return groupIds
     const set = new Set(selectedRef.current)
     const removing = groupIds.every((groupId) => set.has(groupId))
@@ -475,6 +636,29 @@ export default function VisualCanvas({
     onSelectionChange(ids)
     applyDomState(objectsRef.current, ids)
     updateSelectionBox(ids)
+  }
+
+  function cycleSelection(direction: 1 | -1) {
+    const units: string[][] = []
+    const seen = new Set<string>()
+    objectsRef.current.forEach((object) => {
+      if (object.hidden || object.locked) return
+      const key = object.groupId || object.semanticGroupId || object.id
+      if (seen.has(key)) return
+      seen.add(key)
+      const ids = object.groupId
+        ? objectsRef.current.filter((item) => item.groupId === object.groupId && !item.hidden && !item.locked).map((item) => item.id)
+        : object.semanticGroupId
+          ? objectsRef.current.filter((item) => item.semanticGroupId === object.semanticGroupId && !item.hidden && !item.locked).map((item) => item.id)
+          : [object.id]
+      if (ids.length) units.push(ids)
+    })
+    if (!units.length) return
+    const currentIndex = units.findIndex((ids) => ids.some((id) => selectedRef.current.includes(id)))
+    const nextIndex = currentIndex < 0
+      ? direction === 1 ? 0 : units.length - 1
+      : (currentIndex + direction + units.length) % units.length
+    setSelection(units[nextIndex])
   }
 
   function commit(
@@ -552,6 +736,18 @@ export default function VisualCanvas({
               ? { ...object, geometry: { type: action.shape } }
               : object
           )), { ai: true, shape: action.shape }, true)
+          return
+        }
+        if (action.type === 'align') {
+          runCommand({ id: nextCommand.id + index + 1, type: 'align', kind: action.kind })
+          return
+        }
+        if (action.type === 'distribute') {
+          runCommand({ id: nextCommand.id + index + 1, type: 'distribute', axis: action.axis })
+          return
+        }
+        if (action.type === 'z-order') {
+          runCommand({ id: nextCommand.id + index + 1, type: 'z-order', kind: action.kind })
           return
         }
         runCommand({ id: nextCommand.id + index + 1, type: action.type })
@@ -735,10 +931,37 @@ export default function VisualCanvas({
     }
     updateObjects(order)
     requestAnimationFrame(() => {
-      const svg = getSvg()
-      if (svg) order.forEach((object) => {
-        const wrapper = getWrapper(object.id)
-        if (wrapper) svg.appendChild(wrapper)
+      const selectedWrappers = ids.map(getWrapper).filter((wrapper): wrapper is SVGGElement => Boolean(wrapper))
+      const byParent = new Map<Element, SVGGElement[]>()
+      selectedWrappers.forEach((wrapper) => {
+        const parent = wrapper.parentElement
+        if (!parent) return
+        byParent.set(parent, [...(byParent.get(parent) || []), wrapper])
+      })
+      byParent.forEach((wrappers, parent) => {
+        const selected = new Set(wrappers)
+        if (kind === 'front') {
+          wrappers.forEach((wrapper) => parent.appendChild(wrapper))
+          return
+        }
+        if (kind === 'back') {
+          const firstEditable = Array.from(parent.children).find((child) => child.hasAttribute('data-vib-object')) || null
+          wrappers.slice().reverse().forEach((wrapper) => parent.insertBefore(wrapper, firstEditable))
+          return
+        }
+        if (kind === 'forward') {
+          wrappers.slice().reverse().forEach((wrapper) => {
+            let next = wrapper.nextElementSibling
+            while (next && selected.has(next as SVGGElement)) next = next.nextElementSibling
+            if (next) parent.insertBefore(wrapper, next.nextElementSibling)
+          })
+          return
+        }
+        wrappers.forEach((wrapper) => {
+          let previous = wrapper.previousElementSibling
+          while (previous && selected.has(previous as SVGGElement)) previous = previous.previousElementSibling
+          if (previous) parent.insertBefore(wrapper, previous)
+        })
       })
       commit('z-order', before, { kind }, beforeBounds, true)
     })
@@ -838,6 +1061,7 @@ export default function VisualCanvas({
     if (event.button === 1 || spaceDownRef.current) return
     const ids = selectedRef.current
     if (!ids.length || event.button !== 0) return
+    if (ids.some((id) => objectsRef.current.find((item) => item.id === id)?.locked)) return
     event.preventDefault()
     event.stopPropagation()
     const before = selectedMatrices(objectsRef.current, ids)
@@ -909,7 +1133,7 @@ export default function VisualCanvas({
       bottom: rect.top + top + height - scroll.scrollTop,
     }
     const hits = objectsRef.current
-      .filter((object) => !object.hidden)
+      .filter((object) => !object.hidden && !object.locked)
       .filter((object) => {
         const wrapper = getWrapper(object.id)
         if (!wrapper) return false
@@ -971,6 +1195,11 @@ export default function VisualCanvas({
     }
     if (editingText) return
     const key = event.key.toLowerCase()
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      cycleSelection(event.shiftKey ? -1 : 1)
+      return
+    }
     if ((event.ctrlKey || event.metaKey) && key === 'z') {
       event.preventDefault()
       if (event.shiftKey) redo()
@@ -984,7 +1213,7 @@ export default function VisualCanvas({
     }
     if ((event.ctrlKey || event.metaKey) && key === 'a') {
       event.preventDefault()
-      setSelection(objectsRef.current.filter((object) => !object.hidden).map((object) => object.id))
+      setSelection(objectsRef.current.filter((object) => !object.hidden && !object.locked).map((object) => object.id))
       return
     }
     if ((event.ctrlKey || event.metaKey) && key === 'g') {

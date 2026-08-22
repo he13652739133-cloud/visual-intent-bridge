@@ -8,6 +8,7 @@ dist-electron/
 .vite.*
 *.vib.json
 *.vib-template.json
+*.vib-project.json
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts

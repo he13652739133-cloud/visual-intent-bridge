@@ -28,9 +28,9 @@ import {
 } from 'lucide-react'
 import VisualCanvas from './components/VisualCanvas'
 import type { AiCanvasAction, CanvasCommand } from './components/VisualCanvas'
-import type { Bounds, IntentEdit, IntentObject, ObjectStyle, VisualIntentDocument, VisualIntentTemplate } from './lib/visualIntent'
+import type { Bounds, IntentEdit, IntentObject, ObjectStyle, PreferenceRule, VisualIntentDocument, VisualIntentTemplate } from './lib/visualIntent'
 import { applyIntentSnapshot, applyTemplate, createEmptyIntent, createTemplate, matrixToString, selectedMatrices } from './lib/visualIntent'
-import { enrichObjectsWithSvgIdentity } from './lib/svgIdentity'
+import { collectEditableSvgNodes, enrichObjectsWithSvgIdentity, nodeAtSourcePath } from './lib/svgIdentity'
 import logoUrl from '../logo.jpg'
 
 const DEMO_SVG = `
@@ -78,21 +78,30 @@ export default function App() {
   const [aiProvider, setAiProvider] = useState<'deepseek' | 'ark'>('deepseek')
   const [aiMode, setAiMode] = useState<'fast' | 'deep'>('fast')
   const [aiStage, setAiStage] = useState('')
+  const [savedPreferences, setSavedPreferences] = useState<PreferenceRule[]>([])
+  const [rPackages, setRPackages] = useState<Record<string, boolean> | null>(null)
+  const [visionStatus, setVisionStatus] = useState<{ configured: boolean; provider?: string; baseUrl: string; model: string; duhaiInstalled?: boolean; paddleConfigured?: boolean; qwenConfigured?: boolean }>({ configured: false, baseUrl: '', model: '' })
+  const [referenceImage, setReferenceImage] = useState<{ filePath: string; name: string; observation?: string; provider?: string; model?: string } | null>(null)
   const [messages, setMessages] = useState<Message[]>([
     { role: 'assistant', content: '你可以直接让我用 R / Python 先生成科研图，也可以打开已有 SVG 后让我调整当前选中的对象。图生成后会自动进入右侧画布。' },
   ])
   const [prompt, setPrompt] = useState('')
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const [asking, setAsking] = useState(false)
+  const [applyingProposal, setApplyingProposal] = useState(false)
+  const proposalBusyRef = useRef(false)
   const [aiProposal, setAiProposal] = useState<AiProposal | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
+  const [preferencesOpen, setPreferencesOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [toast, setToast] = useState('')
   const objectsRef = useRef<IntentObject[]>([])
+  const preferenceScannedEditIdsRef = useRef<Set<string>>(new Set())
   const selectedObjects = useMemo(() => objects.filter((object) => selectedIds.includes(object.id)), [objects, selectedIds])
   const selectedStyle = selectedObjects[0]?.style
+  const glyphTextSelected = selectedObjects.some((object) => object.textMode === 'glyph')
 
   const fileStem = useMemo(() => {
     if (!filePath) return '未命名图'
@@ -101,6 +110,9 @@ export default function App() {
 
   useEffect(() => {
     window.vib?.discoverTools?.().then(setTools).catch(() => setTools([]))
+    window.vib?.checkPackages?.({ backend: 'r', packages: ['svglite', 'ggplot2'] }).then(setRPackages).catch(() => setRPackages(null))
+    window.vib?.readPreferences?.().then((store) => setSavedPreferences(store.rules || [])).catch(() => setSavedPreferences([]))
+    window.vib?.visionStatus?.().then(setVisionStatus).catch(() => setVisionStatus({ configured: false, baseUrl: '', model: '' }))
     window.vib?.aiStatus?.().then((status) => {
       setAiStatus(status.providers)
       if (status.defaultProvider === 'ark' || status.defaultProvider === 'deepseek') setAiProvider(status.defaultProvider)
@@ -147,6 +159,108 @@ export default function App() {
     window.setTimeout(() => setToast((current) => (current === message ? '' : current)), 2600)
   }
 
+  async function attachReferenceImage() {
+    if (!window.vib?.openReferenceImage) return
+    const picked = await window.vib.openReferenceImage()
+    if (!picked) return
+    const base = { filePath: picked.filePath, name: picked.name }
+    setReferenceImage(base)
+    setAiOpen(true)
+    if (!visionStatus.configured || !window.vib.inspectReferenceImage) {
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        content: `已附加参考图：${picked.name}\n当前还没有配置视觉模型，所以我不会假装已经看过它。后面配置 Qwen / Duhai Vision 后可以直接分析。`,
+      }])
+      return
+    }
+    setAiStage(`正在用 ${visionStatus.model || '视觉模型'} 观察参考图…`)
+    try {
+      const result = await window.vib.inspectReferenceImage({
+        filePath: picked.filePath,
+        prompt: '请观察这张科研图或参考图。重点提取：整体布局、面板结构、数据图形类型、颜色、字体层级、图例位置、坐标轴、标注、留白，以及哪些视觉规则值得在另一张科研图中复用。不要猜测图片外的信息。',
+      })
+      setReferenceImage({ ...base, observation: result.observation, provider: result.provider, model: result.model })
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        content: `已经观察参考图 ${picked.name}（${result.provider} / ${result.model}，${(result.elapsedMs / 1000).toFixed(1)} 秒）。后续讨论和出图会把这份观察作为参考，而不是让 DeepSeek 假装直接看图。`,
+      }])
+    } catch (error) {
+      setMessages((current) => [...current, { role: 'assistant', content: `参考图已附加，但视觉分析失败：${error instanceof Error ? error.message : String(error)}` }])
+    } finally {
+      setAiStage('')
+    }
+  }
+
+  const packageDescriptions: Record<string, string> = {
+    svglite: '让 R 输出更适合后续编辑的 SVG，文字通常能保留为真正的文本对象，方便继续改字体、字号和颜色。',
+    ggplot2: 'R 最常用的统计绘图库，适合论文折线图、散点图、系数图等。',
+    showtext: '用于更稳定地控制中文和其他字体。',
+    dplyr: '用于整理和转换数据。',
+    matplotlib: 'Python 常用绘图库。',
+    pandas: 'Python 常用表格与数据处理库。',
+  }
+
+  function packagesUsedByCode(action: AiFigureAction) {
+    const names = new Set<string>()
+    if (action.backend === 'r') {
+      for (const match of action.code.matchAll(/(?:library|require)\s*\(\s*["']?([A-Za-z0-9._-]+)/g)) names.add(match[1])
+      for (const match of action.code.matchAll(/\b([A-Za-z][A-Za-z0-9._-]*)::/g)) names.add(match[1])
+    } else {
+      for (const match of action.code.matchAll(/^\s*(?:from|import)\s+([A-Za-z0-9._-]+)/gm)) names.add(match[1].split('.')[0])
+    }
+    return Array.from(names)
+  }
+
+  async function ensurePackagesFor(action: AiFigureAction) {
+    if (!window.vib?.checkPackages || !window.vib?.installPackages) return true
+    const used = packagesUsedByCode(action)
+    if (!used.length) return true
+    const status = await window.vib.checkPackages({ backend: action.backend, packages: used })
+    const missing = used.filter((name) => !status[name])
+    if (!missing.length) return true
+    const descriptions = missing.map((name) => `• ${name}：${packageDescriptions[name] || '这段绘图代码需要这个扩展包。'}`).join('\n')
+    const approved = window.confirm(`这次出图需要安装 ${missing.join('、')}。\n\n${descriptions}\n\n是否由 Visual Intent Bridge 自动安装后继续？`)
+    if (!approved) return false
+    setAiStage(`正在安装 ${missing.join('、')}…`)
+    const installed = await window.vib.installPackages({ backend: action.backend, packages: missing })
+    if (installed.code !== 0) throw new Error(`安装失败：${installed.stderr || installed.stdout}`)
+    if (action.backend === 'r') {
+      const refreshed = await window.vib.checkPackages({ backend: 'r', packages: ['svglite', 'ggplot2'] })
+      setRPackages(refreshed)
+    }
+    setMessages((current) => [...current, { role: 'assistant', content: `已安装 ${missing.join('、')}，继续生成。` }])
+    return true
+  }
+
+  async function persistPreferenceRules(rules: PreferenceRule[]) {
+    const unique = savedPreferences.map((rule) => ({ ...rule }))
+    for (const rule of rules) {
+      const existing = unique.find((item) => item.rule.trim() === rule.rule.trim())
+      if (existing) {
+        existing.confidence = Math.min(0.98, Math.max(existing.confidence, rule.confidence) + 0.12)
+        existing.sourceEditIds = Array.from(new Set([...existing.sourceEditIds, ...rule.sourceEditIds]))
+      } else {
+        unique.push(rule)
+      }
+    }
+    setSavedPreferences(unique)
+    await window.vib?.writePreferences?.({ rules: unique })
+    return unique
+  }
+
+  async function removePreference(id: string) {
+    const next = savedPreferences.filter((rule) => rule.id !== id)
+    setSavedPreferences(next)
+    await window.vib?.writePreferences?.({ rules: next })
+  }
+
+  async function clearPreferences() {
+    if (!savedPreferences.length) return
+    if (!window.confirm('清空全部个人视觉偏好？这不会删除项目或模板，只会让后续 AI 不再自动读取这些规则。')) return
+    setSavedPreferences([])
+    await window.vib?.writePreferences?.({ rules: [] })
+  }
+
   async function upgradeLegacyIdentity<T extends { source?: { filePath?: string }; objects: IntentObject[] }>(document: T): Promise<T> {
     if (document.objects.some((object) => object.identityKeys?.length)) return document
     const sourcePath = document.source?.filePath
@@ -187,6 +301,7 @@ export default function App() {
     setIntent(createEmptyIntent(nextPath))
     setSelectedIds([])
     setAiProposal(null)
+    preferenceScannedEditIdsRef.current = new Set()
     if (notice) notify(notice)
   }
 
@@ -224,7 +339,10 @@ export default function App() {
       title: '保存项目',
       buttonLabel: '保存项目',
     })
-    if (saved) notify(`项目已保存：${saved}`)
+    if (saved) {
+      notify(`项目已保存：${saved}`)
+      void learnPreferencesFromCurrentWork(currentObjects)
+    }
   }
 
   async function openIntent() {
@@ -254,6 +372,7 @@ export default function App() {
       source: { kind: 'svg', filePath, importedAt: new Date().toISOString() },
       objects: applied.objects,
     })
+    preferenceScannedEditIdsRef.current = new Set(loaded.edits.map((edit) => edit.id))
     issueCommand({ type: 'apply-intent', objects: applied.objects })
     notify(`项目已打开：匹配 ${applied.report.matched} 个对象，重建 ${applied.report.groupsRebuilt} 组`)
   }
@@ -274,18 +393,98 @@ export default function App() {
     }])
   }
 
+  async function learnPreferencesFromCurrentWork(currentObjects: IntentObject[]) {
+    if (!window.vib?.chatAI || !intent.edits.length) return
+    const newEdits = intent.edits.filter((edit) => !preferenceScannedEditIdsRef.current.has(edit.id))
+    if (!newEdits.length) return
+    const changedIds = new Set(newEdits.flatMap((edit) => edit.objectIds))
+    const changed = currentObjects.filter((object) => changedIds.has(object.id)).map((object) => ({
+      id: object.id,
+      role: object.semanticRole,
+      label: object.label,
+      hidden: object.hidden,
+      locked: object.locked,
+      grouped: Boolean(object.groupId),
+      matrix: object.matrix,
+      style: object.style,
+    }))
+    const deterministic: PreferenceRule[] = []
+    const hiddenTitleIds = new Set(currentObjects.filter((object) => object.semanticRole === '图内标题' && object.hidden).map((object) => object.id))
+    const titleHideEdits = newEdits.filter((edit) => edit.action === 'hide' && edit.objectIds.some((id) => hiddenTitleIds.has(id)))
+    if (titleHideEdits.length) {
+      deterministic.push({
+        id: crypto.randomUUID(),
+        scope: 'chart',
+        label: '科研图不放图内标题',
+        rule: '科研图默认不在图内放 Figure/图号或整图标题；标题与图注交给论文正文，除非用户明确要求。',
+        confidence: 0.72,
+        sourceEditIds: titleHideEdits.map((edit) => edit.id),
+      })
+    }
+    const highSignal = new Set<IntentEdit['action']>(['hide', 'show', 'style', 'group', 'ungroup', 'align', 'distribute', 'z-order'])
+    const shouldAskAi = newEdits.length >= 3 || newEdits.filter((edit) => highSignal.has(edit.action)).length >= 2
+    let aiRules: PreferenceRule[] = []
+    if (shouldAskAi) {
+      try {
+        const response = await window.vib.chatAI({
+          provider: aiProvider,
+          jsonMode: true,
+          thinking: 'disabled',
+          maxTokens: 900,
+          temperature: 0,
+          messages: [
+            {
+              role: 'system',
+              content: '你负责从用户真实的视觉编辑行为中提炼“以后仍可能复用”的偏好，不要把一次性的具体坐标、某张图的数据内容、误操作当成长期偏好。只返回 JSON：{"rules":[{"scope":"chart|map|global","label":"短名称","rule":"可直接交给下一位AI执行的中文规则","confidence":0到1}]}。最多3条，没有可靠规律就返回空数组。',
+            },
+            { role: 'user', content: `本次新增修改记录：${JSON.stringify(newEdits)}\n涉及对象最终状态：${JSON.stringify(changed)}` },
+          ],
+        })
+        const parsed = JSON.parse(response.content || '{"rules":[]}') as { rules?: Array<{ scope?: string; label?: string; rule?: string; confidence?: number }> }
+        aiRules = (parsed.rules || [])
+          .filter((rule) => rule.label && rule.rule)
+          .map((rule) => ({
+            id: crypto.randomUUID(),
+            scope: rule.scope === 'map' ? 'map' : rule.scope === 'global' ? 'global' : 'chart',
+            label: String(rule.label),
+            rule: String(rule.rule),
+            confidence: Math.min(0.85, Math.max(0.35, Number(rule.confidence) || 0.55)),
+            sourceEditIds: newEdits.map((edit) => edit.id),
+          }))
+      } catch {
+        // Deterministic candidates can still be offered without AI inference.
+      }
+    }
+    newEdits.forEach((edit) => preferenceScannedEditIdsRef.current.add(edit.id))
+    const candidates = [...deterministic, ...aiRules].filter((rule, index, all) => all.findIndex((item) => item.rule === rule.rule) === index)
+    if (!candidates.length) return
+    const novel = candidates.filter((rule) => !savedPreferences.some((item) => item.rule === rule.rule))
+    if (!novel.length) {
+      await persistPreferenceRules(candidates)
+      return
+    }
+    const text = novel.map((rule, index) => `${index + 1}. ${rule.label}\n   ${rule.rule}`).join('\n\n')
+    if (window.confirm(`我从这次实际修改里提炼出这些可复用偏好：\n\n${text}\n\n保存到本地“个人偏好库”，以后换别的AI也先读取吗？`)) {
+      await persistPreferenceRules(candidates)
+      setMessages((current) => [...current, { role: 'assistant', content: `已记住 ${novel.length} 条视觉偏好。以后生成和修改图时，我会先读取本地偏好库。` }])
+    }
+  }
+
   async function saveTemplate() {
     if (!window.vib) return
     const currentObjects = objectsRef.current.length ? objectsRef.current : objects
     const name = `${fileStem}_版式`
-    const template = createTemplate(name, { ...intent, objects: currentObjects }, currentObjects)
+    const template = createTemplate(name, { ...intent, preferences: savedPreferences, objects: currentObjects }, currentObjects)
     const saved = await window.vib.saveJson({
       content: JSON.stringify(template, null, 2),
       defaultPath: `${name}.vib-template.json`,
       title: '保存版式模板（可在保存窗口里改文件名）',
       buttonLabel: '保存版式',
     })
-    if (saved) notify(`版式模板已保存：${saved}`)
+    if (saved) {
+      notify(`版式模板已保存：${saved}`)
+      void learnPreferencesFromCurrentWork(currentObjects)
+    }
   }
 
   async function openTemplate() {
@@ -334,11 +533,18 @@ export default function App() {
       ...(node.matches('path, rect, circle, ellipse, polygon, polyline, line') ? [node as unknown as SVGElement] : []),
       ...Array.from(node.querySelectorAll<SVGElement>('path, rect, circle, ellipse, polygon, polyline, line')),
     ]
+    const useNodes = [
+      ...(node.matches('use') ? [node as unknown as SVGElement] : []),
+      ...Array.from(node.querySelectorAll<SVGElement>('use')),
+    ]
     textNodes.forEach((item) => {
       if (style.fontFamily) item.style.fontFamily = style.fontFamily
       if (style.fontSize) item.style.fontSize = `${style.fontSize}px`
       if (style.textColor) item.style.fill = style.textColor
     })
+    if (!textNodes.length && useNodes.length && style.textColor) {
+      ;(node as SVGElement).style.fill = style.textColor
+    }
     shapeNodes.forEach((item) => {
       if (style.fill && item.getAttribute('fill') !== 'none') item.style.fill = style.fill
       if (style.stroke) item.style.stroke = style.stroke
@@ -377,10 +583,13 @@ export default function App() {
     const currentObjects = objectsRef.current.length ? objectsRef.current : objects
     const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
     const root = doc.documentElement
-    const visual = Array.from(root.children).filter((node) => !['defs', 'title', 'desc', 'metadata'].includes(node.tagName.toLowerCase()))
-    visual.forEach((node, i) => {
-      const object = currentObjects[i]
+    const editable = collectEditableSvgNodes(root)
+    currentObjects.forEach((object, i) => {
+      const node = object.sourcePath?.length
+        ? nodeAtSourcePath(root, object.sourcePath)
+        : editable[object.sourceIndex]?.node || editable[i]?.node
       if (!object) return
+      if (!node) return
       const wrapper = doc.createElementNS('http://www.w3.org/2000/svg', 'g')
       wrapper.setAttribute('transform', matrixToString(object.matrix))
       if (object.hidden) wrapper.setAttribute('display', 'none')
@@ -435,6 +644,12 @@ export default function App() {
           actions.push({ type: 'shape', shape: 'circle' })
         } else if (['group', 'ungroup', 'hide', 'show', 'lock', 'unlock'].includes(type)) {
           actions.push({ type: type as 'group' | 'ungroup' | 'hide' | 'show' | 'lock' | 'unlock' })
+        } else if (type === 'align' && ['left', 'right', 'top', 'bottom', 'cx', 'cy'].includes(String(action.kind || ''))) {
+          actions.push({ type: 'align', kind: String(action.kind) as 'left' | 'right' | 'top' | 'bottom' | 'cx' | 'cy' })
+        } else if (type === 'distribute' && ['horizontal', 'vertical'].includes(String(action.axis || ''))) {
+          actions.push({ type: 'distribute', axis: String(action.axis) as 'horizontal' | 'vertical' })
+        } else if (type === 'z-order' && ['forward', 'backward', 'front', 'back'].includes(String(action.kind || ''))) {
+          actions.push({ type: 'z-order', kind: String(action.kind) as 'forward' | 'backward' | 'front' | 'back' })
         } else if (type === 'replay-r') {
           actions.push({ type: 'replay-r' })
         } else if (type === 'generate-figure') {
@@ -471,11 +686,10 @@ export default function App() {
 
   async function runGenerationWithRepair(generation: AiFigureAction) {
     if (!window.vib?.runGeneratedFigure) throw new Error('本地绘图接口不可用')
-    try {
-      return await window.vib.runGeneratedFigure(generation)
-    } catch (firstError) {
-      const errorText = firstError instanceof Error ? firstError.message : String(firstError)
-      setAiStage(`${generation.backend === 'r' ? 'R' : 'Python'} 第一次运行失败，AI 正在根据真实报错修复代码…`)
+    let runnable = generation
+    const packagesReady = await ensurePackagesFor(runnable)
+    if (!packagesReady) {
+      setAiStage('你选择不安装缺失依赖，AI 正在改写为当前环境可运行的代码…')
       const repair = await window.vib.chatAI({
         provider: aiProvider,
         jsonMode: true,
@@ -485,11 +699,36 @@ export default function App() {
         messages: [
           {
             role: 'system',
-            content: '你负责修复科研绘图代码。只返回合法 JSON：{"reply":"简短说明修了什么","actions":[{"type":"generate-figure","backend":"r|python","filename":"...svg","code":"修复后的完整代码"}]}。不要建议用户手工安装包，优先改写成当前基础环境可运行的代码。R 输出必须写入 Sys.getenv("VIB_OUTPUT_PATH")；Python 输出必须写入 os.environ["VIB_OUTPUT_PATH"]。R 优先使用基础 svg() 设备，不要依赖 svglite。',
+            content: '你负责把科研绘图代码改写成当前环境可以直接运行的版本。用户已经明确选择“不安装缺失包”，因此必须移除这些未安装依赖。只返回合法 JSON：{"reply":"简短说明改写了什么","actions":[{"type":"generate-figure","backend":"r|python","filename":"...svg","code":"改写后的完整代码"}]}。R 输出必须写入 Sys.getenv("VIB_OUTPUT_PATH")；Python 输出必须写入 os.environ["VIB_OUTPUT_PATH"]。不要添加图内 Figure/图号/总标题，除非用户明确要求。',
+          },
+          { role: 'user', content: `原始后端：${runnable.backend}\n原始代码：\n${runnable.code}\n\n请去掉当前未安装的依赖并保持图意不变。` },
+        ],
+      })
+      const fixed = parseAiProposal(repair.content, [])
+      const fixedGeneration = fixed?.actions.find((action): action is AiFigureAction => action.type === 'generate-figure')
+      if (!fixed || !fixedGeneration) throw new Error('用户拒绝安装依赖后，AI 未能给出可执行的替代代码')
+      runnable = fixedGeneration
+      setMessages((current) => [...current, { role: 'assistant', content: fixed.summary }])
+    }
+    try {
+      return await window.vib.runGeneratedFigure(runnable)
+    } catch (firstError) {
+      const errorText = firstError instanceof Error ? firstError.message : String(firstError)
+      setAiStage(`${runnable.backend === 'r' ? 'R' : 'Python'} 第一次运行失败，AI 正在根据真实报错修复代码…`)
+      const repair = await window.vib.chatAI({
+        provider: aiProvider,
+        jsonMode: true,
+        thinking: 'disabled',
+        maxTokens: 1800,
+        temperature: 0,
+        messages: [
+          {
+            role: 'system',
+            content: '你负责根据真实运行错误修复科研绘图代码。只返回合法 JSON：{"reply":"简短说明修了什么","actions":[{"type":"generate-figure","backend":"r|python","filename":"...svg","code":"修复后的完整代码"}]}。R 输出必须写入 Sys.getenv("VIB_OUTPUT_PATH")；Python 输出必须写入 os.environ["VIB_OUTPUT_PATH"]。不要添加图内 Figure/图号/整图标题，除非用户明确要求。若错误不是缺包，不要无故删除已有依赖；若 svglite 已可用，优先保留它以获得更可编辑的 SVG 文本结构。',
           },
           {
             role: 'user',
-            content: `后端：${generation.backend}\n原始代码：\n${generation.code}\n\n真实运行错误：\n${errorText}`,
+            content: `后端：${runnable.backend}\n原始代码：\n${runnable.code}\n\n真实运行错误：\n${errorText}`,
           },
         ],
       })
@@ -503,31 +742,38 @@ export default function App() {
   }
 
   async function applyAiProposal() {
-    if (!aiProposal) return
-    const canvasActions = aiProposal.actions.filter((action): action is AiCanvasAction => action.type !== 'replay-r' && action.type !== 'generate-figure')
-    const wantsR = aiProposal.actions.some((action) => action.type === 'replay-r')
-    const generation = aiProposal.actions.find((action): action is AiFigureAction => action.type === 'generate-figure')
-    if (canvasActions.length) issueCommand({ type: 'ai-actions', actions: canvasActions, targetIds: aiProposal.targetIds })
-    if (generation && window.vib?.runGeneratedFigure) {
-      setAiStage(`正在调用本机 ${generation.backend === 'r' ? 'R' : 'Python'} 生成 SVG…`)
-      try {
-        const result = await runGenerationWithRepair(generation)
-        if (result.code !== 0) throw new Error(result.stderr || result.stdout || '绘图进程失败')
-        loadSvgIntoCanvas(result.outputPath, result.content, `新图已生成并加载：${result.outputPath}`)
-        setMessages((current) => [...current, {
-          role: 'assistant',
-          content: `图已经生成并加载到右侧画布。\nSVG：${result.outputPath}\n脚本：${result.scriptPath}`,
-        }])
-      } catch (error) {
-        setMessages((current) => [...current, { role: 'assistant', content: `本地出图失败：${error instanceof Error ? error.message : String(error)}` }])
-      } finally {
-        setAiStage('')
+    if (!aiProposal || proposalBusyRef.current) return
+    proposalBusyRef.current = true
+    setApplyingProposal(true)
+    try {
+      const canvasActions = aiProposal.actions.filter((action): action is AiCanvasAction => action.type !== 'replay-r' && action.type !== 'generate-figure')
+      const wantsR = aiProposal.actions.some((action) => action.type === 'replay-r')
+      const generation = aiProposal.actions.find((action): action is AiFigureAction => action.type === 'generate-figure')
+      if (canvasActions.length) issueCommand({ type: 'ai-actions', actions: canvasActions, targetIds: aiProposal.targetIds })
+      if (generation && window.vib?.runGeneratedFigure) {
+        setAiStage(`正在检查本机 ${generation.backend === 'r' ? 'R' : 'Python'} 环境…`)
+        try {
+          const result = await runGenerationWithRepair(generation)
+          if (result.code !== 0) throw new Error(result.stderr || result.stdout || '绘图进程失败')
+          loadSvgIntoCanvas(result.outputPath, result.content, `新图已生成并加载：${result.outputPath}`)
+          setMessages((current) => [...current, {
+            role: 'assistant',
+            content: `图已经生成并加载到右侧画布。\nSVG：${result.outputPath}\n脚本：${result.scriptPath}`,
+          }])
+        } catch (error) {
+          setMessages((current) => [...current, { role: 'assistant', content: `本地出图失败：${error instanceof Error ? error.message : String(error)}` }])
+        } finally {
+          setAiStage('')
+        }
+      } else {
+        setMessages((current) => [...current, { role: 'assistant', content: `已应用：${aiProposal.summary}` }])
       }
-    } else {
-      setMessages((current) => [...current, { role: 'assistant', content: `已应用：${aiProposal.summary}` }])
+      setAiProposal(null)
+      if (wantsR && !generation) window.setTimeout(() => replayWithR(), 320)
+    } finally {
+      proposalBusyRef.current = false
+      setApplyingProposal(false)
     }
-    setAiProposal(null)
-    if (wantsR && !generation) window.setTimeout(() => replayWithR(), 320)
   }
 
   async function askAi() {
@@ -535,7 +781,8 @@ export default function App() {
     if (!window.vib) return
     const userMessage: Message = { role: 'user', content: prompt.trim() }
     const targetIds = [...selectedIds]
-    const context = `\n\n当前工作上下文：\n- 当前图：${filePath || '还没有打开本地图，可以直接生成新图'}\n- 当前选中对象：${JSON.stringify(selectedObjects.map((o) => ({ id: o.id, label: o.label, role: o.semanticRole, tag: o.tag, bounds: o.bounds, style: o.style, geometry: o.geometry, hidden: o.hidden, locked: o.locked, grouped: Boolean(o.groupId) })))}\n- 修改次数：${intent.edits.length}\n- 最近修改：${JSON.stringify(intent.edits.slice(-6))}\n- 本机可用工具：${tools.filter((t) => t.available).map((t) => `${t.name}${t.version ? `(${t.version})` : ''}`).join(', ')}\n- AI生成的新图默认由软件保存到项目 outcome 目录，并在成功后自动加载到右侧画布。`
+    const packageState = (name: string) => rPackages === null ? '检测中/未知' : rPackages[name] ? '已安装' : '未安装'
+    const context = `\n\n当前工作上下文：\n- 当前图：${filePath || '还没有打开本地图，可以直接生成新图'}\n- 当前选中对象：${JSON.stringify(selectedObjects.map((o) => ({ id: o.id, label: o.label, role: o.semanticRole, text: o.textContent, tag: o.tag, bounds: o.bounds, style: o.style, geometry: o.geometry, hidden: o.hidden, locked: o.locked, grouped: Boolean(o.groupId || o.semanticGroupId) })))}\n- 修改次数：${intent.edits.length}\n- 最近修改：${JSON.stringify(intent.edits.slice(-6))}\n- 本机可用工具：${tools.filter((t) => t.available).map((t) => `${t.name}${t.version ? `(${t.version})` : ''}`).join(', ')}\n- R常用包：svglite=${packageState('svglite')}，ggplot2=${packageState('ggplot2')}\n- 用户长期视觉偏好：${savedPreferences.length ? savedPreferences.map((rule) => rule.rule).join('；') : '暂无'}\n- 参考图：${referenceImage ? `${referenceImage.name}${referenceImage.observation ? `；视觉观察=${referenceImage.observation.slice(0, 8000)}` : '；尚未经过视觉模型分析，不能自行猜图中内容'}` : '无'}\n- 视觉观察器：${visionStatus.configured ? `已配置 ${visionStatus.provider || ''} / ${visionStatus.model}` : '尚未配置，不能假装看见参考图'}\n- AI生成的新图默认由软件保存到项目 outcome 目录，并在成功后自动加载到右侧画布。`
     const nextMessages = [...messages, userMessage]
     setMessages(nextMessages)
     setPrompt('')
@@ -549,7 +796,8 @@ export default function App() {
         maxTokens: aiMode === 'deep' ? 2600 : 1600,
         temperature: 0,
         messages: [
-          { role: 'system', content: `你是 Visual Intent Bridge 里的科研绘图协作助手。像正常 AI 一样先理解用户的研究目的和图形需求，再决定是回答、修改当前选择，还是调用本机 R / Python 生成新图。用户的直接拖动结果是权威反馈，不要擅自推翻。\n\n无论哪种任务都只返回一个合法 JSON 对象，不要 Markdown，不要代码围栏。必须包含给用户看的自然中文 reply：\n{"reply":"像正常AI一样给用户的回答、解释或下一步说明","actions":[]}\n\n允许的 actions：\n1. {"type":"move","dx":数字,"dy":数字}\n2. {"type":"resize","x":数字可选,"y":数字可选,"width":数字可选,"height":数字可选,"keepRatio":布尔可选}\n3. {"type":"style","patch":{"fontFamily":"...","fontSize":数字,"textColor":"#rrggbb","fill":"#rrggbb","stroke":"#rrggbb","strokeWidth":数字}}\n4. {"type":"shape","shape":"circle"}：仅用于单一矩形或单一边框路径。复杂地图路径禁止使用。\n5. {"type":"group"} / {"type":"ungroup"} / {"type":"hide"} / {"type":"show"} / {"type":"lock"} / {"type":"unlock"}\n6. {"type":"replay-r"}：让本机 R 按当前编辑状态重新输出。\n7. {"type":"generate-figure","backend":"r|python","filename":"简短英文或拼音文件名.svg","title":"图的简短标题","code":"完整可执行代码"}\n\n生成科研图时：\n- 有足够数据/要求才生成；信息不足先在 reply 里追问，actions 留空。\n- 优先选择用户机器上可用且合适的 R 或 Python。\n- R 代码必须把最终 SVG 写到 Sys.getenv("VIB_OUTPUT_PATH")；Python 必须写到 os.environ["VIB_OUTPUT_PATH"]。不要自行决定其他最终输出路径。\n- R 默认优先使用基础 svg() 图形设备，例如 svg(out); print(p); dev.off()。不要默认依赖 svglite 或任何未确认安装的包。\n- 生成代码要完整可运行，图形留有适合后续人工编辑的矢量文字和对象。\n- 用户只是咨询时正常回答，actions 可以为空。\n- 用户要求修改当前对象时，只作用于当前选中对象。` },
+          { role: 'system', content: `你是 Visual Intent Bridge 里的科研绘图协作助手。像正常 AI 一样先理解用户的研究目的和图形需求，再决定是回答、修改当前选择，还是调用本机 R / Python 生成新图。用户的直接拖动结果和“用户长期视觉偏好”都是权威反馈，不要擅自推翻。\n\n无论哪种任务都只返回一个合法 JSON 对象，不要 Markdown，不要代码围栏。必须包含给用户看的自然中文 reply：\n{"reply":"像正常AI一样给用户的回答、解释或下一步说明","actions":[]}\n\n允许的 actions：\n1. {"type":"move","dx":数字,"dy":数字}\n2. {"type":"resize","x":数字可选,"y":数字可选,"width":数字可选,"height":数字可选,"keepRatio":布尔可选}\n3. {"type":"style","patch":{"fontFamily":"...","fontSize":数字,"textColor":"#rrggbb","fill":"#rrggbb","stroke":"#rrggbb","strokeWidth":数字}}\n4. {"type":"shape","shape":"circle"}：仅用于单一矩形或单一边框路径。复杂地图路径禁止使用。\n5. {"type":"group"} / {"type":"ungroup"} / {"type":"hide"} / {"type":"show"} / {"type":"lock"} / {"type":"unlock"}\n6. {"type":"replay-r"}：让本机 R 按当前编辑状态重新输出。\n7. {"type":"generate-figure","backend":"r|python","filename":"简短英文或拼音文件名.svg","title":"任务名称，不等于图内标题","code":"完整可执行代码"}\n\n生成科研图时：\n- 有足够数据/要求才生成；信息不足先在 reply 里追问，actions 留空。\n- 默认不要在图内写“图1 / Figure 1 / Line Plot / 整图标题”这类文字，标题与图注留给论文正文；只有用户明确要求才放进图里。\n- 优先选择用户机器上可用且合适的 R 或 Python。\n- R 代码必须把最终 SVG 写到 Sys.getenv("VIB_OUTPUT_PATH")；Python 必须写到 os.environ["VIB_OUTPUT_PATH"]。不要自行决定其他最终输出路径。\n- 如果上下文显示 svglite 已安装，R 优先使用 svglite::svglite()，让文字保持为更容易编辑的文本对象；如果未安装但你确实需要它，可以生成依赖 svglite 的代码，软件会向用户解释用途并征求安装许可。\n- 不要把“检测中 / 未知”的包状态说成“未安装”；只有上下文明明确写未安装时才能这样判断。\n- 不要因为方便就额外放白色大矩形覆盖内容；背景应处于最底层。\n- 生成代码要完整可运行，图形留有适合后续人工编辑的矢量文字和对象。\n- 用户只是咨询时正常回答，actions 可以为空。\n- 用户要求修改当前对象时，只作用于当前选中对象。` },
+          { role: 'system', content: '补充可执行动作：多选对象时可以使用 {"type":"align","kind":"left|right|top|bottom|cx|cy"} 调用确定性对齐；使用 {"type":"distribute","axis":"horizontal|vertical"} 调用确定性等距；使用 {"type":"z-order","kind":"forward|backward|front|back"} 调整层级。遇到这些明确版式操作时优先调用动作，不要自己估算坐标。' },
           ...nextMessages.map((m) => ({ role: m.role, content: m.content })),
           { role: 'user', content: context },
         ],
@@ -589,7 +837,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark"><img src={logoUrl} alt="Visual Intent Bridge logo" /></div>
-          <div><strong>Visual Intent Bridge</strong><span>视觉意图编辑器 · v0.1.4</span></div>
+          <div><strong>Visual Intent Bridge</strong><span>视觉意图编辑器 · v0.1.5</span></div>
         </div>
         <div className="toolbar">
           <button title="打开一张 SVG 图" onClick={openSvg}><FolderOpen size={14} /> 打开图</button>
@@ -635,6 +883,25 @@ export default function App() {
               <span>{activeAi?.model || '模型未知'} · {aiMode === 'fast' ? '关闭长思考' : '开启深度思考'}</span>
             </div>
             <button onClick={testAiConnection} disabled={asking || !activeAi?.configured}>测试连接</button>
+            <button onClick={attachReferenceImage}>参考图</button>
+            <button onClick={() => setPreferencesOpen((value) => !value)}>偏好</button>
+            <div className="provider-status ai-context-status">
+              <strong>上下文</strong>
+              <span>偏好 {savedPreferences.length} 条 · 视觉{visionStatus.configured ? `已配置 ${visionStatus.model}` : '未配置'}{referenceImage ? ' · 已挂参考图' : ''}</span>
+            </div>
+            {preferencesOpen && (
+              <div className="preference-panel">
+                <div className="preference-panel-head"><strong>个人视觉偏好</strong>{savedPreferences.length > 0 && <button onClick={clearPreferences}>清空</button>}</div>
+                {!savedPreferences.length && <p>还没有长期偏好。做成模板后，软件会从真实修改中提炼候选规则，并先征求你的确认。</p>}
+                {savedPreferences.map((rule) => (
+                  <div className="preference-rule" key={rule.id}>
+                    <div><strong>{rule.label}</strong><span>{Math.round(rule.confidence * 100)}%</span></div>
+                    <p>{rule.rule}</p>
+                    <button onClick={() => removePreference(rule.id)}>删除这条</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <div className="message-list">
             {messages.map((message, i) => (
@@ -649,7 +916,7 @@ export default function App() {
                 <p>{aiProposal.summary}</p>
                 <small>{aiProposal.actions.some((action) => action.type === 'generate-figure') ? '将调用本机绘图工具，脚本和 SVG 会保存到 outcome 目录' : aiProposal.actions.length ? `准备执行 ${aiProposal.actions.length} 个动作` : '这次没有可直接执行的动作'}</small>
                 <div className="ai-proposal-actions">
-                  <button onClick={applyAiProposal} disabled={!aiProposal.actions.length}>{aiProposal.actions.some((action) => action.type === 'generate-figure') ? '确认生成并加载' : '应用到当前选择'}</button>
+                  <button onClick={applyAiProposal} disabled={!aiProposal.actions.length || applyingProposal}>{applyingProposal ? '正在执行…' : aiProposal.actions.some((action) => action.type === 'generate-figure') ? '确认生成并加载' : '应用到当前选择'}</button>
                   <button className="secondary" onClick={() => setAiProposal(null)}>取消</button>
                 </div>
               </div>
@@ -718,7 +985,7 @@ export default function App() {
           <section className="inspector-section">
             <div className="section-title">文字 / 颜色</div>
             <div className="style-controls">
-              <label className="style-wide"><span>字体</span><select disabled={!selectedIds.length} value={selectedStyle?.fontFamily || ''} onChange={(event) => applyStylePatch({ fontFamily: event.target.value || null })}>
+              <label className="style-wide"><span>字体</span><select disabled={!selectedIds.length || glyphTextSelected} value={selectedStyle?.fontFamily || ''} onChange={(event) => applyStylePatch({ fontFamily: event.target.value || null })}>
                 <option value="">跟随原图</option>
                 <option value="Microsoft YaHei">微软雅黑</option>
                 <option value="SimSun">宋体</option>
@@ -726,12 +993,13 @@ export default function App() {
                 <option value="Arial">Arial</option>
                 <option value="Times New Roman">Times New Roman</option>
               </select></label>
-              <label><span>字号</span><input type="number" min="6" max="160" step="1" disabled={!selectedIds.length} placeholder="原图" value={selectedStyle?.fontSize ?? ''} onChange={(event) => applyStylePatch({ fontSize: event.target.value ? Number(event.target.value) : null })} /></label>
+              <label><span>字号</span><input type="number" min="6" max="160" step="1" disabled={!selectedIds.length || glyphTextSelected} placeholder="原图" value={selectedStyle?.fontSize ?? ''} onChange={(event) => applyStylePatch({ fontSize: event.target.value ? Number(event.target.value) : null })} /></label>
               <label className="color-field"><span>文字色</span><input type="color" disabled={!selectedIds.length} value={selectedStyle?.textColor || '#222222'} onChange={(event) => applyStylePatch({ textColor: event.target.value })} /></label>
               <label className="color-field"><span>填充色</span><input type="color" disabled={!selectedIds.length} value={selectedStyle?.fill || '#ffffff'} onChange={(event) => applyStylePatch({ fill: event.target.value })} /></label>
               <label className="color-field"><span>线条色</span><input type="color" disabled={!selectedIds.length} value={selectedStyle?.stroke || '#333333'} onChange={(event) => applyStylePatch({ stroke: event.target.value })} /></label>
               <label><span>线宽</span><input type="number" min="0" max="30" step="0.25" disabled={!selectedIds.length} placeholder="原图" value={selectedStyle?.strokeWidth ?? ''} onChange={(event) => applyStylePatch({ strokeWidth: event.target.value ? Number(event.target.value) : null })} /></label>
             </div>
+            {glyphTextSelected && <p className="text-edit-note">当前文字来自轮廓字形：颜色可以改，但字体/字号已经不再是文本属性。建议用 svglite 重新生成可编辑文字；软件会在需要时询问是否自动安装。</p>}
             <button className="reset-style" disabled={!selectedIds.length} onClick={() => applyStylePatch({}, true)}><RotateCcw size={13} /> 恢复原图样式</button>
           </section>
 
@@ -815,6 +1083,7 @@ export default function App() {
         <div><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd><span>保存为版式</span></div>
         <div><kbd>Ctrl</kbd> + 滚轮 <span>放大 / 缩小</span></div>
         <div><kbd>Ctrl</kbd> + <kbd>A</kbd><span>全选对象</span></div>
+        <div><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd><span>下一个 / 上一个可编辑对象</span></div>
         <div><kbd>Ctrl</kbd> + <kbd>G</kbd><span>组合</span></div>
         <div><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd><span>取消组合</span></div>
         <div><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd><span>撤销 / 重做</span></div>

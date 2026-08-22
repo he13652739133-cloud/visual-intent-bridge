@@ -8,10 +8,13 @@ Visual Intent Bridge 是一个面向科研图和代码生成图形的桌面编�
 
 ## 现在可以做什么
 
-v0.1.4 把 AI 生成图也接进了同一条本地工作流。现在除了跨图套用和选中对象后直接修改，还可以让 AI 调用本机 R / Python 生成 SVG，成功后自动加载到右侧画布。
+v0.1.5 继续把这条工作流往“真正能用”推进：AI 不只会生成图，也能调用和人工编辑相同的对齐、等距、组合、层级和样式动作；科研 SVG 的背景、数据系列和文字对象开始按人的操作习惯识别；重复修改还能沉淀成可跨模型读取的本地视觉偏好。
 
 - 打开本地 SVG，并直接选择真实图形对象；
 - 拖动、框选、多选和八方向缩放；
+- 自动识别整页 / 大面板浅色背景，把它们沉到底层并默认锁定，避免“白板”抢选；
+- 对常见科研折线 / 点图，把同一数据系列的线段和数据点识别成一个选择单元，并扩大细线、小点的点击区域；
+- 文字按整个文字框命中，点击字母之间的空隙也能选中；
 - 输入 X、Y、宽、高，做对齐、等距、组合、锁定、隐藏和层级调整；
 - 调整字体、字号、文字颜色、填充色、线条颜色和线宽；
 - 选中对象后直接出现轻量浮动工具条，需要时再打开“属性”或“问 AI”；
@@ -22,11 +25,16 @@ v0.1.4 把 AI 生成图也接进了同一条本地工作流。现在除了跨图
 - 旧版“调整记录”在能找到原 SVG 时会自动补结构身份，再套到当前图；
 - 让本地 R 按当前调整重新输出正式 SVG；
 - 选中对象后可以直接“问 AI”，AI 先给出结构化修改方案，用户确认后再执行；
-- AI 已可执行移动、缩放、样式、组合 / 隐藏 / 锁定，以及“框变圆”等基础几何修改；
+- AI 已可执行移动、缩放、样式、组合 / 隐藏 / 锁定、对齐、等距、层级，以及“框变圆”等基础几何修改；
 - AI 修改方案可以继续触发本机 R 重新出图；
 - AI 可以先生成完整 R / Python 绘图代码，用户确认后由本机执行；
 - 生成脚本和 SVG 默认一起保存在 `outcome/`，SVG 成功生成后自动进入画布；
 - 本地代码第一次执行失败时，会把真实错误回给 AI，自动修复并重试一次；
+- AI 代码引用本机缺失的 R / Python 包时，会先说明用途并询问是否自动安装；用户拒绝安装时，AI 会尝试改写成当前环境可运行的版本；
+- R 端优先使用 `svglite` 生成更容易继续编辑的 SVG；旧的 base R `svg()` 轮廓文字仍可改颜色，但字体 / 字号会明确提示结构限制；
+- 保存项目后会从新的修改中提炼候选视觉偏好；同一修改反复保存不会虚增置信度，真正重复出现同类行为才会加强规则；
+- 个人偏好保存在本地，可在 AI 面板中查看、删除或清空，并自动进入之后的 AI 上下文；
+- 可以附加参考图；配置视觉模型后，参考图先由独立 Vision Adapter 观察，再把观察结果交给 DeepSeek / Doubao 推理；
 - 记录每次修改，供后续 AI 理解和复用；
 - 接入 DeepSeek，并预留火山方舟 / 豆包接口；
 - 识别本机 R、Python、MATLAB、Node.js 和 Git。
@@ -73,6 +81,7 @@ npm run dev
 | 放大 / 缩小 | `Ctrl + 滚轮`、`Ctrl + +`、`Ctrl + -` |
 | 适合窗口 | `Ctrl + 0` |
 | 全选对象 | `Ctrl + A` |
+| 下一个 / 上一个可编辑对象 | `Tab` / `Shift + Tab` |
 | 组合 | `Ctrl + G` |
 | 取消组合 | `Ctrl + Shift + G` |
 | 撤销 / 重做 | `Ctrl + Z` / `Ctrl + Y` |
@@ -109,7 +118,9 @@ npm run dev
 }
 ```
 
-v0.1.4 仍先忠实记录“用户做了什么”。后续再尝试从重复操作中识别更稳定的偏好，例如图例经常放在右下、地图插图使用相近比例等。偏好不会因为一次拖动就自动永久保存，仍由用户确认。
+v0.1.5 在继续忠实记录“用户做了什么”的基础上，增加了一层偏好提炼。系统只分析新的修改；同一个修改反复保存不会重复计数。高置信的新规则会先让用户确认；已经确认过的规则如果在后续工作中再次出现新的同类证据，会提高置信度。
+
+项目、模板和偏好是三件不同的事：项目用于继续编辑同一张图，模板用于把布局迁移到同系列图，偏好则是跨项目、跨模型都可以读取的长期规则。详见 `docs/PROJECT_TEMPLATE_PREFERENCE.md`。
 
 ## AI → 本地绘图 → 画布
 
@@ -136,6 +147,8 @@ D:\VisualIntentBridge\outcome\2026-08-22_03-44-45_line_plot\
 
 目录中同时保留最终 SVG 和生成脚本，便于复核和复现。`outcome/` 不会提交到 Git。
 
+如果 AI 代码需要本机尚未安装的扩展包，软件会先列出缺失包并说明用途。例如 `svglite` 用来输出更适合继续编辑的 SVG，文字通常能保持为真正的 `<text>` 对象。用户可以选择自动安装，也可以拒绝安装并让 AI 改写方案。
+
 ## 本地工具与 AI
 
 桌面端负责连接已有工具，不准备重新实现一套 R、Python 或 MATLAB。
@@ -144,9 +157,9 @@ D:\VisualIntentBridge\outcome\2026-08-22_03-44-45_line_plot\
 
 ## 参考图 / 视觉输入
 
-DeepSeek 当前这条文本模型链本身不直接读取普通图片。v0.1.4 暂时不放一个“能上传但 AI 实际看不到”的参考图按钮。
+DeepSeek 当前这条文本模型链本身不直接读取普通图片。v0.1.5 已经把“参考图 → Vision Adapter → 结构化观察 → 文本模型 → R / Python / Canvas”这条接口接好，但不会在没有视觉服务时假装已经看图。
 
-后续视觉层会作为独立 adapter 接入。当前优先参考 `duhai-vision` 的结构：图片先交给 PaddleOCR-VL 或 Qwen 这类视觉模型生成结构化观察，再把观察结果交给 DeepSeek 做推理、代码生成和本地工具编排。详见 `docs/VISION_ADAPTER_PLAN.md`。
+当前视觉层支持通用 OpenAI-compatible 视觉接口、Qwen-VL 配置入口，并预留 `duhai-vision` / PaddleOCR-VL 路线。没有视觉 key 时仍可附加参考图，但软件会明确提示“尚未分析”。详见 `docs/VISION_ADAPTER_PLAN.md`。
 
 AI Key 放在 `.env.local`，该文件不会提交到 Git：
 
@@ -170,7 +183,9 @@ Key 只由 Electron main process 读取，不进入画布数据、导出的 Visu
 - 当前跨图迁移最适合同一绘图代码生成、结构高度相似的系列图；
 - AI 几何修改目前只开放可以稳定保存并被 R 重放的基础类型；复杂路径不会让模型随意改形状；
 - Python 已能由 AI 直接生成 SVG，但编辑后的完整回源 adapter 仍待补；MATLAB 目前还没有正式生成 / 回源 adapter；
-- 自动学习个人视觉偏好仍在后续版本；
+- 当前偏好学习仍以“可解释规则”为主，不会自动学习一套黑箱审美模型；复杂、一次性的具体坐标不会直接写成长期偏好；
+- 数据系列语义选择目前优先利用颜色、结构和绘图区关系；高度复杂、同色多系列或特殊 SVG 仍可能需要更细的语义识别；
+- 视觉参考图接口已经接好，但真实看图仍需要用户自行配置视觉 API key 或 Duhai Vision / PaddleOCR-VL 环境；
 - 火山方舟接口已经接好，但当前开发机上的凭据仍返回 401，暂不影响 DeepSeek 和本地编辑流程。
 
 ## 开发与验证
@@ -191,11 +206,20 @@ node scripts/v014-generation-smoke.cjs
 node scripts/v014-ai-flow-smoke.cjs
 node scripts/v014-auto-repair-smoke.cjs
 node scripts/v014-electron-live-smoke.cjs
+node scripts/v015-semantic-selection-smoke.cjs
+node scripts/v015-core-editing-smoke.cjs
+node scripts/v015-ai-layout-smoke.cjs
+node scripts/v015-package-flow-smoke.cjs
+node scripts/v015-preference-memory-smoke.cjs
+node scripts/v015-vision-context-smoke.cjs
+node scripts/v015-svglite-text-smoke.cjs
+node scripts/v015-svglite-r-replay-smoke.cjs
+node scripts/v015-complex-electron-live-smoke.cjs
 ```
 
-`checkpoint-e-live-smoke.cjs`、`v014-ai-r-live-smoke.cjs` 和 `v014-electron-live-smoke.cjs` 会真的请求已配置的模型接口，因此只在需要检查 API 时运行。
+`checkpoint-e-live-smoke.cjs`、`v014-ai-r-live-smoke.cjs`、`v014-electron-live-smoke.cjs` 和 `v015-complex-electron-live-smoke.cjs` 会真的请求已配置的模型接口，因此只在需要检查 API 时运行。
 
 ## English
 
-Visual Intent Bridge is a Windows-first desktop editor for code-generated SVG graphics. It turns direct manipulation into structured edit data that can be saved, transferred across related figures, and replayed by the original rendering workflow. The current release focuses on scientific figures, R round-trip, layout-only templates, and local human-AI collaboration.
+Visual Intent Bridge is a Windows-first desktop editor for code-generated SVG graphics. It turns direct manipulation into structured edit data that can be saved, transferred across related figures, replayed by the original rendering workflow, and summarized into user-confirmed visual preferences. The current release focuses on scientific figures, semantic SVG interaction, R round-trip, local R/Python generation, layout-only templates, and local human-AI collaboration.
 
