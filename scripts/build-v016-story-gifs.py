@@ -27,52 +27,44 @@ def lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
-def normalize_camera(camera: dict | None, src_w: int, src_h: int, aspect: float) -> tuple[float, float, float, float]:
-    if camera:
-        x = float(camera.get("x", 0))
-        y = float(camera.get("y", 0))
-        w = max(120.0, float(camera.get("w", src_w)))
-        h = max(80.0, float(camera.get("h", src_h)))
-    else:
-        x, y, w, h = 0.0, 0.0, float(src_w), float(src_h)
+def normalize_camera(camera: dict | None, src_w: int, src_h: int, aspect: float, coordinate_space: dict | None = None) -> tuple[float, float, float, float]:
+    """Resolve a center+zoom camera without pushing the subject to an edge.
 
-    # Expand to 16:9 without clipping the requested focus box.
-    if w / h < aspect:
-        new_w = h * aspect
-        x -= (new_w - w) / 2
-        w = new_w
-    else:
-        new_h = w / aspect
-        y -= (new_h - h) / 2
-        h = new_h
+    The old demo renderer accepted an arbitrary focus rectangle and then
+    repeatedly expanded/clamped it. For large DOM containers that meant the
+    math could be valid while the visible figure ended up in a corner. Product
+    demos now store the visual subject centre explicitly and animate zoom around
+    that centre.
+    """
+    base_w = min(float(src_w), float(src_h) * aspect)
+    base_h = base_w / aspect
+    default_cx = src_w / 2
+    default_cy = src_h / 2
+    css_w = float((coordinate_space or {}).get("width") or src_w)
+    css_h = float((coordinate_space or {}).get("height") or src_h)
+    scale_x = src_w / css_w if css_w else 1.0
+    scale_y = src_h / css_h if css_h else 1.0
 
-    # Never zoom beyond 1.7x; this keeps context readable.
-    min_w = src_w / 1.7
-    min_h = src_h / 1.7
-    if w < min_w or h < min_h:
+    if not camera:
+        cx, cy, zoom = default_cx, default_cy, 1.0
+    elif "cx" in camera or "zoom" in camera:
+        cx = float(camera.get("cx", css_w / 2)) * scale_x
+        cy = float(camera.get("cy", css_h / 2)) * scale_y
+        zoom = min(1.75, max(1.0, float(camera.get("zoom", 1.0))))
+    else:
+        # Backward-compatible support for any old x/y/w/h manifest.
+        x = float(camera.get("x", 0)) * scale_x
+        y = float(camera.get("y", 0)) * scale_y
+        w = max(120.0, float(camera.get("w", css_w)) * scale_x)
+        h = max(80.0, float(camera.get("h", css_h)) * scale_y)
         cx = x + w / 2
         cy = y + h / 2
-        w = max(w, min_w)
-        h = max(h, min_h)
-        if w / h < aspect:
-            w = h * aspect
-        else:
-            h = w / aspect
-        x = cx - w / 2
-        y = cy - h / 2
+        zoom = min(1.75, max(1.0, min(base_w / w, base_h / h)))
 
-    x = min(max(0.0, x), max(0.0, src_w - w))
-    y = min(max(0.0, y), max(0.0, src_h - h))
-    w = min(w, src_w - x)
-    h = min(h, src_h - y)
-    if w / h < aspect:
-        needed = w / aspect
-        y = min(max(0.0, y - (needed - h) / 2), max(0.0, src_h - needed))
-        h = needed
-    elif w / h > aspect:
-        needed = h * aspect
-        x = min(max(0.0, x - (needed - w) / 2), max(0.0, src_w - needed))
-        w = needed
+    w = base_w / zoom
+    h = base_h / zoom
+    x = min(max(0.0, cx - w / 2), max(0.0, src_w - w))
+    y = min(max(0.0, cy - h / 2), max(0.0, src_h - h))
     return x, y, w, h
 
 
@@ -102,6 +94,7 @@ def load_font(size: int, bold: bool = False):
 
 TITLE_FONT = load_font(31, True)
 CAPTION_FONT = load_font(24, True)
+FOOTER_H = 54
 
 
 def draw_cursor(draw: ImageDraw.ImageDraw, pos: tuple[float, float] | None, click_phase: float = 0.0):
@@ -117,8 +110,10 @@ def draw_cursor(draw: ImageDraw.ImageDraw, pos: tuple[float, float] | None, clic
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), outline=(210, 54, 54, alpha), width=4)
 
 
-def draw_caption(frame: Image.Image, title: str, caption: str, first: bool):
-    draw = ImageDraw.Draw(frame, "RGBA")
+def compose_frame(frame: Image.Image, title: str, caption: str, first: bool) -> Image.Image:
+    composed = Image.new("RGBA", (frame.width, frame.height + FOOTER_H), (25, 25, 25, 255))
+    composed.paste(frame, (0, 0))
+    draw = ImageDraw.Draw(composed, "RGBA")
     if first:
         tw = draw.textbbox((0, 0), title, font=TITLE_FONT)[2]
         x = 34
@@ -129,10 +124,10 @@ def draw_caption(frame: Image.Image, title: str, caption: str, first: bool):
     if caption:
         bbox = draw.textbbox((0, 0), caption, font=CAPTION_FONT)
         text_w = bbox[2] - bbox[0]
-        x = (frame.width - text_w) / 2
-        y = frame.height - 66
-        draw.rounded_rectangle((x - 20, y - 11, x + text_w + 20, y + 41), radius=14, fill=(18, 18, 18, 218))
+        x = (composed.width - text_w) / 2
+        y = frame.height + 12
         draw.text((x, y), caption, font=CAPTION_FONT, fill="white")
+    return composed
 
 
 def render_demo(folder: Path, output: Path):
@@ -144,7 +139,8 @@ def render_demo(folder: Path, output: Path):
     specs = manifest["frames"]
     images = [Image.open(spec["file"]).convert("RGB") for spec in specs]
     src_w, src_h = images[0].size
-    cameras = [normalize_camera(spec.get("camera"), src_w, src_h, aspect) for spec in specs]
+    coordinate_space = manifest.get("coordinateSpace") or {}
+    cameras = [normalize_camera(spec.get("camera"), src_w, src_h, aspect, coordinate_space) for spec in specs]
 
     frames: list[Image.Image] = []
     durations: list[int] = []
@@ -163,24 +159,23 @@ def render_demo(folder: Path, output: Path):
 
         for j in range(hold_frames):
             rendered = crop_resize(image, current_camera, out_w, out_h).convert("RGBA")
-            draw_caption(rendered, manifest["title"], spec.get("caption", ""), first=(index == 0 and j < min(hold_frames, fps)))
-            frames.append(rendered.convert("RGB"))
+            composed = compose_frame(rendered, manifest["title"], spec.get("caption", ""), first=(index == 0 and j < min(hold_frames, fps)))
+            frames.append(composed.convert("RGB"))
             durations.append(frame_ms)
 
         for j in range(transition_frames):
             t = ease((j + 1) / max(1, transition_frames))
             camera = tuple(lerp(current_camera[k], next_camera[k], t) for k in range(4))
             rendered = crop_resize(image, camera, out_w, out_h).convert("RGBA")
-            draw_caption(rendered, manifest["title"], spec.get("caption", ""), first=False)
-            frames.append(rendered.convert("RGB"))
+            composed = compose_frame(rendered, manifest["title"], spec.get("caption", ""), first=False)
+            frames.append(composed.convert("RGB"))
             durations.append(frame_ms)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    palette_frames = [frame.quantize(colors=144, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG) for frame in frames]
-    # Keep every tween frame. Pillow's GIF optimizer can merge visually similar
-    # transition frames, which makes mouse/camera motion feel choppy even when
-    # the source timeline was rendered at 12 fps.
-    palette_frames[0].save(output, save_all=True, append_images=palette_frames[1:], duration=durations, loop=0, optimize=False, disposal=2)
+    palette_frames = [frame.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG) for frame in frames]
+    # Preserve the rendered tween timeline at 12 fps. The GIF encoder may merge
+    # identical hold frames, but camera-motion frames remain distinct.
+    palette_frames[0].save(output, save_all=True, append_images=palette_frames[1:], duration=durations, loop=0, optimize=True, disposal=2)
     print(f"{output.name}: {len(frames)} frames, {sum(durations)/1000:.1f}s, {output.stat().st_size/1024/1024:.2f} MB")
 
 

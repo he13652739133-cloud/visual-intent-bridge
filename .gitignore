@@ -10,6 +10,8 @@ dist-electron/
 *.vib-template.json
 *.vib-project.json
 *.tsbuildinfo
+__pycache__/
+*.pyc
 vite.config.js
 vite.config.d.ts
 .DS_Store
