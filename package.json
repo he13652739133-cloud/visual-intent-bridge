@@ -2,7 +2,7 @@
   "name": "visual-intent-bridge",
   "version": "0.1.6",
   "private": false,
-  "description": "Directly edit code-generated scientific SVGs and replay the changes back to AI, R or Python.",
+  "description": "The missing return path from manual figure edits back to AI, R and Python.",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {

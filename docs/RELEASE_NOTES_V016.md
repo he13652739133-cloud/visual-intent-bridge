@@ -17,7 +17,7 @@ v0.1.6 focuses on turning VIB from an editable SVG prototype into a traceable lo
 
 The release candidate was validated with the existing scientific-figure stress corpus plus a final real Electron handtest. The final handtest opened and edited a real event-study SVG, exercised inline text editing, pointer drag and Undo, saved/reopened a project, opened a 5,000-primitive Large Figure and drilled into a single point, then mounted a real `x/y` CSV, ran local OLS, and rendered a coefficient figure from the resulting analysis artifact without re-estimation.
 
-The release GIF in `docs/assets/v016-demo.gif` is built from those real handtest frames rather than a mock UI.
+The repository now uses five focused product demos under `docs/assets/demo-*.gif`: direct editing, selection-aware AI, the analysis-to-figure loop, layout-template transfer, and Large Figure drilldown. Each demo is recorded from the real Electron app and rendered as a separate short story instead of one release-QA montage.
 
 ## Known boundaries
 

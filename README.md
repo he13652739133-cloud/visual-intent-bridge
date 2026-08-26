@@ -1,113 +1,152 @@
 # Visual Intent Bridge
 
-**Directly edit code-generated scientific SVGs.**
+## The missing return path from manual figure edits back to AI and code.
 
-Visual Intent Bridge is a Windows-first desktop editor for figures made with R, Python and other code-based tools. Open an SVG, click the real objects, move or restyle them like a normal graphics editor, then keep those edits structured enough to reuse, replay or hand back to AI/code.
+R, Python or AI generates the plot. You polish it by hand. Normally, that is where the pipeline breaks.
 
-> 少说几遍“再往左一点”。能直接拖，就直接拖。
+Visual Intent Bridge keeps those manual edits in the workflow: open the real SVG, move objects, edit text, select a series, then let AI / R / Python continue from the figure you actually changed.
+
+```text
+AI / R / Python → editable SVG → direct edit → structured intent → AI / R / Python
+```
+
+**Editing is prompting.** Point at the thing you mean, change it directly, and keep going.
+
+## See the loop
+
+### 1. Edit the result directly
+
+Click the real SVG objects, move them, edit text in place, resize, align, recolor and reorder — without flattening the figure into an image.
 
 <p align="center">
-  <img src="docs/assets/v016-demo.gif" alt="Visual Intent Bridge demo" width="1200" />
+  <img src="docs/assets/demo-direct-edit.gif" alt="Direct scientific SVG editing" width="1100" />
 </p>
 
-## Features
+### 2. Point first. Then ask AI.
 
-- **Edit real SVG objects** — move, resize, align, restyle, reorder and edit text in place.
-- **Selection-aware AI** — select a point, line, label or group and ask AI to modify that exact target instead of regenerating the whole figure.
-- **Data → analysis → figure** — attach CSV/XLSX, run local R/Python/Stata analysis, and render result figures from saved analysis artifacts.
-- **Large figures stay editable** — dense 20k–100k primitive SVGs use lightweight data layers; drill into one point or a local region when you need fine control.
-- **Reuse layout without replacing data** — save a project, turn a layout into a template, and apply it to a related figure while keeping the new figure's own data and labels.
-- **Reference and review** — use a reference figure for visual style, then run visual review before replacing the current result.
+Select the exact point, line, label or group you mean. AI receives that selection as context and applies a local delta instead of regenerating the whole figure.
 
-Direct manipulation is the source of truth. If you drag a label, recolor a series or move a panel, VIB treats that edit as the current state instead of silently redrawing an older version over it.
+<p align="center">
+  <img src="docs/assets/demo-selection-ai.gif" alt="Selection-aware AI editing" width="1100" />
+</p>
+
+### 3. Data → analysis → result figure → edit
+
+Attach CSV/XLSX, run real local R/Python/Stata analysis, render from the saved analysis artifact, then keep editing the SVG. Result renderers do not silently fit another model behind your back.
+
+<p align="center">
+  <img src="docs/assets/demo-analysis-loop.gif" alt="Data analysis to editable result figure" width="1100" />
+</p>
+
+### 4. Move the layout once. Reuse it on the next figure.
+
+Save a layout as a template and apply it to a related figure. VIB transfers layout and grouping while keeping the target figure's own data, text and visual content.
+
+<p align="center">
+  <img src="docs/assets/demo-template-transfer.gif" alt="Layout template transfer" width="1100" />
+</p>
+
+## What is different here?
+
+### The canvas is not the end of the pipeline
+
+Traditional workflows look like this:
+
+```text
+code / AI → figure → manual polish → dead end
+```
+
+VIB adds the missing return path:
+
+```text
+code / AI → figure → direct edit → structured intent → code / AI → ...
+```
+
+That is the core of the project. The editor, AI planner, analysis runtime, templates and provenance system all exist to keep that loop intact.
+
+### Direct manipulation is authoritative
+
+If you drag a label 20 px to the right, that new position is the current truth. A later “make it cleaner” request should refine that state, not regenerate the old plot and wipe the edit.
+
+### AI has an execution boundary
+
+VIB separates planning, local execution and validation. High-risk result figures use explicit semantic contracts / FigureSpecs, local analysis artifacts and deterministic validation before an SVG is accepted.
+
+For developers, the execution path is roughly:
+
+```text
+User intent
+   ↓
+Planner / semantic gaps
+   ↓
+locked semantic contract
+   ↓
+R / Python / Stata / canvas action
+   ↓
+artifact + validation
+   ↓
+editable SVG + provenance
+```
+
+## Built for scientific figures
+
+- **Real SVG, not screenshots.** Text and vector marks remain editable whenever the source SVG exposes them.
+- **Analysis and rendering stay separate.** Coefficient, forest, event-study, descriptive-summary and fixed-effect-trend result figures can render from frozen result tables.
+- **Local-first data flow.** Full CSV/XLSX stays local; model context only gets compact summaries/samples. Working copies are stored with the outcome bundle.
+- **R / Python / Stata.** VIB orchestrates the tools researchers already use instead of replacing them with a new statistics engine.
+- **Reference-image review.** A vision layer can extract style/structure facts, feed a filtered style capsule to the drawing agent, and re-review a candidate before replacing the canvas.
+
+### Dense figures are an extra, not the main idea
+
+Large Figure Mode is there so the same workflow does not collapse on 20k–100k SVG primitives. Dense marks are managed through lightweight data layers while the underlying SVG remains intact; drill into one point or a local neighborhood only when needed.
+
+<p align="center">
+  <img src="docs/assets/demo-large-figure.gif" alt="Large Figure Mode point drilldown" width="1000" />
+</p>
 
 ## Quick start
 
-Requirements: Windows, Node.js and npm.
-
-Clone the repository and run:
+Requirements: **Windows, Node.js, npm**.
 
 ```bash
+git clone https://github.com/he13652739133-cloud/visual-intent-bridge.git
+cd visual-intent-bridge
 npm install
 npm run dev
 ```
 
-On Windows you can also double-click:
+Or on Windows, double-click:
 
 ```text
 启动VisualIntentBridge.bat
 ```
 
-Then open any SVG, or start with:
+Try the included SVG pair:
 
 ```text
+demo/assets/fig3a.svg
 demo/assets/fig3b.svg
 ```
 
-AI and vision providers are optional. Keys can be configured inside the app or through a local `.env.local`; that file is ignored by Git.
-
-## A typical workflow
-
-```text
-CSV / XLSX / existing SVG
-        ↓
-R / Python / Stata / AI
-        ↓
-      SVG
-        ↓
-direct manipulation on canvas
-        ↓
-structured edits / project / template
-        ↓
-replay, regenerate or export
-```
-
-For result figures such as coefficient plots, forest plots and event studies, VIB keeps analysis and rendering separate: the statistics are produced first, then the figure reads those saved results instead of quietly estimating another model inside the plotting step.
-
-## Large Figure Mode
-
-Large scientific SVGs are not rasterized or flattened. The original primitives remain in the SVG, while VIB manages dense data marks through aggregate layers for performance.
-
-You can still:
-
-- edit a whole dense series at once;
-- right-click and edit one individual point;
-- expand the nearest 20 or 100 marks;
-- keep local edits when reattaching them to the data layer;
-- save/reopen the project and export the final SVG.
+AI/vision providers are optional. Keys can be configured inside the app or in a local `.env.local` file, which is ignored by Git.
 
 ## Projects, templates and preferences
 
-These are intentionally separate:
+These are deliberately different:
 
 - **Project** — continue editing the same figure later.
 - **Template** — transfer layout to a structurally related figure.
 - **Preference** — reusable visual rules learned from repeated, user-confirmed edits.
 
-Templates transfer layout; they do not replace the target figure's own data or text.
-
-## Local tools
-
-VIB is an orchestration and editing layer, not a replacement for scientific software.
-
-Current local integrations include:
-
-- R
-- Python
-- Stata
-- local SVG replay/export
-- DeepSeek / Ark / OpenAI-compatible text providers
-- DeepSeek Vision / Qwen vision routing
-
-R and Python have the most complete figure-generation workflow today. MATLAB detection exists, but its generation/round-trip path is not yet at the same level.
+Templates transfer layout. They do **not** replace the target figure's data or labels.
 
 ## Current boundaries
 
 - Windows-first and SVG-first.
-- Cross-figure template matching works best for related figures with similar structure.
-- Very complex SVGs may still need manual semantic grouping.
-- Recent analysis state and unfinished intent sessions are not fully restored across every application restart yet.
-- Vision quality depends on the configured provider and the density of the source figure.
+- Cross-figure template matching works best on related figures with similar structure.
+- R/Python generation paths are more complete than MATLAB today.
+- Recent analysis state and unfinished intent sessions are not fully restored across every app restart yet.
+- Vision quality still depends on the configured model and the density of the source figure.
 
 ## Docs
 
@@ -116,6 +155,7 @@ R and Python have the most complete figure-generation workflow today. MATLAB det
 - [Data round-trip](docs/DATA_ROUNDTRIP_V016.md)
 - [Scientific figure stress matrix](docs/SCIENTIFIC_FIGURE_STRESS_MATRIX_V016.md)
 - [Vision adapter](docs/VISION_ADAPTER_PLAN.md)
+- [Promotion copy / product narrative](docs/PROMOTION_COPY_V016.md)
 
 ## Development
 
@@ -124,4 +164,4 @@ npm run lint
 npm run build
 ```
 
-Most regression scripts live under `scripts/v016-*.cjs`. Some `*-live-*` scripts call configured model APIs or local R/Python/Stata installations, so they are intentionally not bundled into one automatic command.
+Most regression scripts live under `scripts/v016-*.cjs`. Some `*-live-*` scripts call configured model APIs or local R/Python/Stata installations and are intentionally not bundled into one automatic command.

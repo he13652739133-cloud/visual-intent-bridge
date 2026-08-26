@@ -352,6 +352,8 @@ export default function App() {
   const filePathRef = useRef<string | undefined>(filePath)
   const intentRef = useRef(intent)
   const messagesRef = useRef(messages)
+  const messageListRef = useRef<HTMLDivElement>(null)
+  const messageAutoFollowRef = useRef(true)
   const referenceImageRef = useRef(referenceImage)
   const referenceModeRef = useRef(referenceMode)
   const visualReviewRef = useRef(visualReview)
@@ -367,6 +369,27 @@ export default function App() {
   referenceModeRef.current = referenceMode
   visualReviewRef.current = visualReview
   lastGeneratedSourceRef.current = lastGeneratedSource
+
+  useEffect(() => {
+    if (!aiOpen || focusMode) return
+    messageAutoFollowRef.current = true
+    const frame = window.requestAnimationFrame(() => {
+      const node = messageListRef.current
+      if (node) node.scrollTop = node.scrollHeight
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [conversationId, aiOpen, focusMode])
+
+  useEffect(() => {
+    if (!aiOpen || focusMode || !messageAutoFollowRef.current) return
+    const frame = window.requestAnimationFrame(() => {
+      const node = messageListRef.current
+      if (!node || !messageAutoFollowRef.current) return
+      node.scrollTo({ top: node.scrollHeight, behavior: asking || aiStage ? 'auto' : 'smooth' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [messages, pendingPreferenceRules.length, lastAnalysisResult, visualReview, aiProposal, aiStage, asking, applyingProposal, visualReviewBusy, aiOpen, focusMode])
+
   const selectedObjects = useMemo(() => {
     const selected = new Set(selectedIds)
     return objects.filter((object) => selected.has(object.id))
@@ -2914,6 +2937,7 @@ export default function App() {
     const promptText = typeof promptOverride === 'string' ? promptOverride : prompt
     if (!promptText.trim() || asking) return
     if (!window.vib) return
+    messageAutoFollowRef.current = true
     const submittedPrompt = promptText.trim()
     const immediatePendingProposal = aiProposalRef.current || aiProposal
     if (immediatePendingProposal && isExecutionContinuation(submittedPrompt)) {
@@ -4517,7 +4541,15 @@ export default function App() {
             )}
           </div>
           </div>
-          <div className="message-list">
+          <div
+            className="message-list"
+            ref={messageListRef}
+            onScroll={(event) => {
+              const node = event.currentTarget
+              const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight
+              messageAutoFollowRef.current = distanceFromBottom <= 72
+            }}
+          >
             {messages.map((message, i) => (
               <div key={i} className={`message ${message.role}`}>
                 <span>{message.role === 'assistant' ? 'AI' : '你'}</span>
