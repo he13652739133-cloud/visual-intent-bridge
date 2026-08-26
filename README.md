@@ -12,6 +12,8 @@ AI / R / Python → editable SVG → direct edit → structured intent → AI / 
 
 **Editing is prompting.** Point at the thing you mean, change it directly, and keep going.
 
+[Website](https://he13652739133-cloud.github.io/visual-intent-bridge/) · [v0.1.6 Release](https://github.com/he13652739133-cloud/visual-intent-bridge/releases/tag/v0.1.6) · [23s overview video](https://github.com/he13652739133-cloud/visual-intent-bridge/releases/download/v0.1.6/vib-overview-wechat.mp4)
+
 ## See the loop
 
 ### 1. Edit the result directly
@@ -155,7 +157,6 @@ Templates transfer layout. They do **not** replace the target figure's data or l
 - [Data round-trip](docs/DATA_ROUNDTRIP_V016.md)
 - [Scientific figure stress matrix](docs/SCIENTIFIC_FIGURE_STRESS_MATRIX_V016.md)
 - [Vision adapter](docs/VISION_ADAPTER_PLAN.md)
-- [Promotion copy / product narrative](docs/PROMOTION_COPY_V016.md)
 
 ## Development
 

@@ -1,54 +1,57 @@
-# Visual Intent Bridge 推广文案
+# Visual Intent Bridge 中文推广文案
 
-## 标题
+## 主标题
 
-### 不用再跟 AI 说“再往左一点”的科研图编辑器
+### 一个能直接改 R、Python 和 AI 科研图的桌面工具
 
-Visual Intent Bridge 是一个用来继续编辑 R、Python 和 AI 生成科研图的本地桌面工具。
+Visual Intent Bridge 是一个本地桌面工具，用来继续编辑 R、Python 和 AI 生成的科研图。
 
-它干的事很简单：代码先把图画出来，你直接在画布上拖位置、改文字、改颜色、选中某个点或系列。VIB 会把这些修改继续保留在工作流里，后面的 AI、R、Python 可以接着你已经改好的状态工作，不用每次重新生成一张图。
+它解决的不是“怎么再画一张图”，而是图已经基本画好以后那一段最重复的工作：拖位置、改文字、换颜色、对齐 panel、调整图例。以前这些修改通常做到 PPT 或 Illustrator 里，下一次数据更新以后还得再做一遍。
 
-选中对象后，可以直接让 AI 只改这个对象；挂上 CSV / XLSX 后，可以调用本机 R、Python、Stata 分析，再根据真实分析结果出图；一张图调好的布局也可以存成模板，套到下一张同系列图上，目标图自己的数据和文字不会被替换。
+VIB 直接打开真实 SVG。你可以像普通图形软件一样点、拖、改字，也可以先选中某个点、某条线或某段文字，再让 AI 只改这一块。挂上 CSV / XLSX 后，还可以调用本机 R、Python、Stata 做分析，再根据保存下来的真实分析结果出图；已经调好的布局也能存成模板，继续套到下一张同系列图上。
 
-如果你的日常流程是 **R / Python / AI 出图 → PPT / Illustrator 手动精修 → 数据更新后再重新改一遍**，这个项目主要就是想省掉中间这段重复工作。
+它最核心的用途就是把这条链重新接起来：
 
-开源地址：https://github.com/he13652739133-cloud/visual-intent-bridge
+**R / Python / AI 出图 → 人手工精修 → AI / 代码继续从精修后的状态工作。**
 
----
+如果你平时经常经历“代码出图 → PPT 手调 → 数据更新 → 再手调一遍”，这个工具主要就是想省掉中间这段重复劳动。
 
-## 更短版本
+项目地址：
+https://github.com/he13652739133-cloud/visual-intent-bridge
 
-### AI 把图画出来以后，直接上手改
-
-Visual Intent Bridge 是一个科研 SVG 编辑器，可以直接编辑 R、Python、AI 生成的图。
-
-拖动、改字、改颜色这些人工修改不会停在 PPT 里；VIB 会把它们继续留在工作流中，后续 AI 和代码可以接着当前状态继续。它还支持选中对象后让 AI 局部修改、本机 R / Python / Stata 分析出图，以及同系列图之间迁移版式模板。
-
-适合经常遇到“图已经差不多了，但最后还要手调半天”的人。
+产品页：
+https://he13652739133-cloud.github.io/visual-intent-bridge/
 
 ---
 
-## GitHub / Hacker News
+## 微信 / 群聊短版
 
-**The missing return path from manual figure edits back to AI and code.**
+最近做了一个科研图编辑工具 Visual Intent Bridge。
 
-R, Python or AI generates the plot. You polish the actual SVG by hand. Visual Intent Bridge keeps those edits structured so the next AI/code step can continue from the figure you actually changed.
+R、Python 或 AI 先把图画出来，后面可以直接在画布上拖位置、改字、换颜色，不用再一轮轮跟 AI 说“这个往左一点”。选中具体对象后，也可以让 AI 只改这一块。
 
-- edit real SVG objects and text;
-- select an object, then ask AI to change only that target;
-- run local R / Python / Stata analysis and render from saved result artifacts;
-- save a layout once and reuse it on a related figure without replacing its data or labels.
+它还把数据、分析和出图接在一起：CSV / XLSX 可以在本机跑 R、Python、Stata，再从真实分析结果生成可编辑 SVG；一张图调好的布局也能存成模板，继续用在同系列图上。
 
-If your current workflow ends with “export to PowerPoint, tweak it, and redo the tweaks next time the data changes”, VIB is trying to reconnect that last mile.
+如果平时经常是“代码出图 → PPT 精修 → 数据更新后再重新精修”，可以试试。
+
+GitHub：
+https://github.com/he13652739133-cloud/visual-intent-bridge
 
 ---
 
-## GitHub About
+## 朋友圈 / 即刻超短版
 
-首选：
+做了个科研图工具：R / Python / AI 先出图，后面直接像 PPT 一样改真实 SVG；选中对象还能让 AI 只改这一块。数据更新后，分析和出图可以继续接着走，不用把最后那轮手工调整重做一遍。
 
-> The missing return path from manual figure edits back to AI, R and Python.
+Visual Intent Bridge：
+https://github.com/he13652739133-cloud/visual-intent-bridge
 
-备选：
+---
 
-> Edit code-generated scientific figures by hand — without breaking the AI/code pipeline.
+## 配图顺序
+
+1. 主界面全貌：代码生成图进入可编辑画布。
+2. Selection-aware AI：选中对象后让 AI 做局部修改。
+3. Data → Analysis → Figure：本地分析结果直接生成可编辑结果图。
+4. Template Transfer：一张图调好的版式迁移到同系列图。
+5. Large Figure：作为附加工程能力放最后，不抢主线。

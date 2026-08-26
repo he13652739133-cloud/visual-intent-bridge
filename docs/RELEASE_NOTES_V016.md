@@ -19,6 +19,12 @@ The release candidate was validated with the existing scientific-figure stress c
 
 The repository now uses five focused product demos under `docs/assets/demo-*.gif`: direct editing, selection-aware AI, the analysis-to-figure loop, layout-template transfer, and Large Figure drilldown. Each demo is recorded from the real Electron app and rendered as a separate short story instead of one release-QA montage.
 
+## Media
+
+- [Product website](https://he13652739133-cloud.github.io/visual-intent-bridge/)
+- [23-second overview video](https://github.com/he13652739133-cloud/visual-intent-bridge/releases/download/v0.1.6/vib-overview-wechat.mp4)
+- Individual MP4 demos are attached to this release alongside the GIF versions for easier sharing in chat apps and presentations.
+
 ## Known boundaries
 
 - VIB is an orchestration and editing layer, not a replacement for R, Python, Stata, MATLAB, Illustrator, or Figma.

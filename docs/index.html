@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="description" content="Visual Intent Bridge：直接编辑 R、Python 和 AI 生成的科研图，并让后续 AI / 代码继续接住你的人工修改。" />
+  <title>Visual Intent Bridge — 直接改图，不再重新描述</title>
+  <link rel="stylesheet" href="promo.css" />
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#top">Visual Intent Bridge</a>
+    <nav>
+      <a href="#workflow">怎么用</a>
+      <a href="#features">功能</a>
+      <a href="#screenshots">截图</a>
+      <a href="https://github.com/he13652739133-cloud/visual-intent-bridge">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero shell">
+      <div class="eyebrow">LOCAL DESKTOP TOOL · OPEN SOURCE</div>
+      <h1>图已经差不多了，<br />别再跟 AI 说“往左一点”。</h1>
+      <p class="lead">Visual Intent Bridge 用来继续编辑 R、Python 和 AI 生成的科研图。代码先出图，你直接拖、改字、改颜色、选对象；后面的 AI 和代码继续接着你改完的状态工作。</p>
+      <div class="actions">
+        <a class="primary" href="https://github.com/he13652739133-cloud/visual-intent-bridge/releases/tag/v0.1.6">下载 / Release</a>
+        <a class="secondary" href="https://github.com/he13652739133-cloud/visual-intent-bridge">查看源码</a>
+      </div>
+    </section>
+
+    <section class="demo shell" aria-label="产品总览视频">
+      <div class="window">
+        <video autoplay muted loop playsinline controls poster="assets/screenshots/01-direct-edit.png">
+          <source src="assets/video/vib-overview-wechat.mp4" type="video/mp4" />
+        </video>
+      </div>
+      <p class="caption">AI / R / Python → 可编辑 SVG → 人工修改 → AI / 代码继续。</p>
+    </section>
+
+    <section id="workflow" class="problem shell">
+      <div>
+        <div class="eyebrow">THE GAP</div>
+        <h2>真正浪费时间的，通常是最后那一小段。</h2>
+      </div>
+      <div class="prose">
+        <p>让 R、Python 或 AI 画出一张“差不多能用”的图已经不难。麻烦的是后面：图例挪一点、某几个点换颜色、标签改短、两块 panel 对齐。</p>
+        <p>这些修改一旦进了 PPT / Illustrator，源代码和 AI 就不知道你改过什么。下一次数据更新，又得把最后那一轮重新做一遍。</p>
+        <p><strong>VIB 想解决的就是这里：</strong>人工改图不是工作流的终点，而是下一步的输入。</p>
+      </div>
+    </section>
+
+    <section id="features" class="features shell">
+      <article>
+        <span>01</span>
+        <h3>直接改真实 SVG</h3>
+        <p>点、拖、改字、改颜色。不是让模型重新猜一次，而是直接改图里的真实对象。</p>
+        <video autoplay muted loop playsinline><source src="assets/video/demo-direct-edit.mp4" type="video/mp4" /></video>
+      </article>
+      <article>
+        <span>02</span>
+        <h3>先选中，再问 AI</h3>
+        <p>选中的点、线、文字就是上下文。你只需要说“这个改成深红色”，AI 不必重画整张图。</p>
+        <video autoplay muted loop playsinline><source src="assets/video/demo-selection-ai.mp4" type="video/mp4" /></video>
+      </article>
+      <article>
+        <span>03</span>
+        <h3>数据、分析、结果图连在一起</h3>
+        <p>挂 CSV / XLSX，在本机跑 R、Python 或 Stata；分析结果保存成 artifact，再从真实结果出图，不重复估计。</p>
+        <video autoplay muted loop playsinline><source src="assets/video/demo-analysis-loop.mp4" type="video/mp4" /></video>
+      </article>
+      <article>
+        <span>04</span>
+        <h3>调一次版式，下一张继续用</h3>
+        <p>把一张图调好的布局保存成模板，再套到同系列图。迁移的是布局，不是把目标图的数据和文字覆盖掉。</p>
+        <video autoplay muted loop playsinline><source src="assets/video/demo-template-transfer.mp4" type="video/mp4" /></video>
+      </article>
+    </section>
+
+    <section class="architecture shell">
+      <div class="eyebrow">WHY IT IS DIFFERENT</div>
+      <h2>它不是在 SVG 编辑器旁边再放一个聊天框。</h2>
+      <p>VIB 把选中对象、Canvas 修改、分析 artifact、模板和执行约束都变成可继续使用的上下文。AI 负责理解意图，程序负责执行边界；画布上已经发生的人工修改优先。</p>
+      <div class="flow" aria-label="工作流">
+        <b>AI / R / Python</b><i>→</i><b>Editable SVG</b><i>→</i><b>Human edits</b><i>→</i><b>Structured intent</b><i>→</i><b>AI / code</b>
+      </div>
+    </section>
+
+    <section id="screenshots" class="screens shell">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">PRODUCT SHOTS</div>
+          <h2>主要功能区</h2>
+        </div>
+        <p>下面都是当前 v0.1.6 的真实 Electron 画面。</p>
+      </div>
+      <figure><img src="assets/screenshots/01-direct-edit.png" alt="直接编辑科研 SVG" /><figcaption>直接编辑科研 SVG</figcaption></figure>
+      <figure><img src="assets/screenshots/02-selection-ai.png" alt="选中对象后让 AI 局部修改" /><figcaption>Selection-aware AI</figcaption></figure>
+      <figure><img src="assets/screenshots/03-analysis-loop.png" alt="本地分析到可编辑结果图" /><figcaption>数据 → 本地分析 → 可编辑结果图</figcaption></figure>
+      <figure><img src="assets/screenshots/04-template-transfer.png" alt="科研图版式模板迁移" /><figcaption>Layout-only template transfer</figcaption></figure>
+    </section>
+
+    <section class="extra shell">
+      <div>
+        <div class="eyebrow">EXTRA</div>
+        <h2>复杂大图也能继续编辑。</h2>
+        <p>20k–100k SVG primitives 不需要全部变成可编辑对象。VIB 保留原始 SVG，只在需要时展开数据层或单点 drill-down。这是为了让主工作流在真实科研大图上也能跑，而不是产品的唯一卖点。</p>
+      </div>
+      <img src="assets/screenshots/05-large-figure.png" alt="Large Figure Mode" />
+    </section>
+
+    <section class="cta shell">
+      <h2>如果你的流程是“代码出图 → PPT 手改 → 数据更新后再改一遍”，可以试试 VIB。</h2>
+      <div class="actions">
+        <a class="primary" href="https://github.com/he13652739133-cloud/visual-intent-bridge/releases/tag/v0.1.6">打开 v0.1.6 Release</a>
+        <a class="secondary" href="https://github.com/he13652739133-cloud/visual-intent-bridge">GitHub</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell">Visual Intent Bridge · v0.1.6 · Open source</footer>
+</body>
+</html>
