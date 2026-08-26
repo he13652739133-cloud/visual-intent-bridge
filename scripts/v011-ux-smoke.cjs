@@ -91,15 +91,15 @@ async function main() {
     fontSize,
     textColor,
     passed:
-      toolbarText?.includes('保存调整') &&
-      toolbarText?.includes('套用版式') &&
+      toolbarText?.includes('保存项目') &&
+      toolbarText?.includes('套用模板') &&
       inspectorText?.includes('组合 / 显示 / 层级') &&
       inspectorText?.includes('修改记录') &&
       zoomBefore !== zoomAfterWheel &&
       selectedAfterAll >= 4 &&
       groupedCount >= 2 &&
       groupedAfterUngroup === 0 &&
-      saveCalls.some((call) => String(call.defaultPath).includes('调整记录')) &&
+      saveCalls.some((call) => String(call.defaultPath).includes('项目')) &&
       saveCalls.some((call) => String(call.defaultPath).includes('版式')) &&
       contextualToolbar?.includes('属性') && contextualToolbar?.includes('问 AI') &&
       Boolean(fontBox && colorBox && Math.abs(fontBox.y - colorBox.y) < 2) &&

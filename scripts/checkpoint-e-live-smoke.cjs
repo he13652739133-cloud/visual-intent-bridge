@@ -5,7 +5,7 @@ async function main() {
   const root = path.resolve(__dirname, '..')
   const app = await electron.launch({ args: ['.'], cwd: root })
   const page = await app.firstWindow()
-  await page.waitForSelector('.ai-provider-box', { timeout: 15000 })
+  await page.waitForSelector('.ai-provider-box', { state: 'attached', timeout: 15000 })
   const status = await page.evaluate(() => window.vib.aiStatus())
   const results = []
   for (const provider of status.providers || []) {

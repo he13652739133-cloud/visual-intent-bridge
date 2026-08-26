@@ -49,6 +49,7 @@ async function main() {
     const dataBox = await dataTarget.boundingBox()
     if (!dataBox) throw new Error('no selectable data mark')
     await page.mouse.click(dataBox.x + dataBox.width / 2, dataBox.y + dataBox.height / 2)
+    await page.locator('.selection-toolbar-trigger').hover()
     await page.locator('.selection-toolbar').getByRole('button', { name: '问 AI' }).click()
     await page.locator('.prompt-box textarea').fill('把当前选中的数据系列改成深红色 #9b2c2c，线宽设为2，不改位置。')
     await page.locator('.prompt-box button').click()

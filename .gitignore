@@ -20,3 +20,11 @@ tmp/
 artifacts/
 demo/output/
 outcome/
+preferences/
+conversations/
+
+# Local research/reference material used during v0.1.6 development.
+/V4-Flash-Vision-Exp 上线，开启多模态 API 服务.pdf
+/再也不用折腾了！Codex新插件一键改图，指哪打哪.pdf
+/demo/assets/6f1e5ca7-dea0-4e86-9fda-b59b98b6adfb.png
+/nul

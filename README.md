@@ -6,9 +6,21 @@ Visual Intent Bridge 是一个面向科研图和代码生成图形的桌面编�
 
 这个项目来自一次很普通的画图过程：R 生成的地图数据和配色已经没有问题，但图例、插图和文字的位置需要继续微调。用自然语言反复描述“左一点、右一点、大一点、小一点”很慢，直接把 SVG 里的对象拖到合适位置反而几秒钟就能完成。后来，同一套版式还可以套到另一张地图上，同时保留另一张图自己的数据和颜色。
 
+![Visual Intent Bridge v0.1.6 demo](docs/assets/v016-demo.gif)
+
 ## 现在可以做什么
 
-v0.1.5 继续把这条工作流往“真正能用”推进：AI 不只会生成图，也能调用和人工编辑相同的对齐、等距、组合、层级和样式动作；科研 SVG 的背景、数据系列和文字对象开始按人的操作习惯识别；重复修改还能沉淀成可跨模型读取的本地视觉偏好。
+v0.1.6 把 VIB 从“可编辑 SVG + AI 改图”继续推进成一条可追踪的科研工作流：本地数据可以进入 R / Python / Stata 分析，结果图默认只读取已经生成的 analysis artifact；高风险图义先由 Intent Grill 锁定，再进入 FigureSpec、deterministic validator 和 executor。大图仍保留全部原始 primitive，但编辑器只管理必要的高层对象，需要时再钻取单点精修。
+
+这一版新增或收口的重点包括：
+
+- 真实双击文字编辑、split-series、基础形状 / 箭头 / 文字标注，以及更稳定的点、线、文字命中优先级；
+- CSV / XLSX 数据挂载、工作副本编辑、lineage、R / Python / Stata 本地分析和 analysis artifact；
+- AI-first Planner、step-level confirmation、Intent Grill、Semantic Contract、FigureSpec 与 Artifact Registry / run ledger；
+- coefficient / forest / event-study / descriptive-summary / fixed-effect-trend 五类标准结果图使用受控 deterministic renderer，统计结果与绘图代码分离；
+- Large Figure Mode 支持 20k–100k primitive 的数据层代理、单点钻取、附近展开、稀疏 override、项目恢复与导出；
+- DeepSeek / Qwen Vision Router、参考图 style capsule、视觉质检与“只在确实变好时替换”的非回退修正；
+- 本地多对话、项目 / 模板 / 偏好三种不同持久化语义，以及收敛后的 Lab Glass 界面。
 
 - 打开本地 SVG，并直接选择真实图形对象；
 - 拖动、框选、多选和八方向缩放；

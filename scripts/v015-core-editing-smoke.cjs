@@ -76,6 +76,7 @@ async function main() {
   const manualColor = await page.locator('[data-vib-object="obj-1"] text').evaluate((node) => node.style.fill)
 
   // AI style edit on the same selected text.
+  await page.locator('.selection-toolbar-trigger').hover()
   await page.locator('.selection-toolbar').getByRole('button', { name: '问 AI' }).click()
   await page.locator('.prompt-box textarea').fill('把这个标题改成绿色，字号32')
   await page.locator('.prompt-box button').click()
@@ -128,8 +129,10 @@ async function main() {
   await page.getByTitle('隐藏').click()
   await page.waitForTimeout(80)
   const hiddenDisplay = await page.locator('[data-vib-object="obj-2"]').evaluate((node) => node.style.display)
-  const layerA = page.locator('.layer-list button').filter({ hasText: '[隐藏] a' }).first()
+  await page.locator('.layer-search').fill('obj-2')
+  const layerA = page.locator('.layer-list button').first()
   await layerA.click()
+  await page.locator('.layer-search').fill('')
   await page.getByTitle('显示').click()
   await page.waitForTimeout(80)
   const shownDisplay = await page.locator('[data-vib-object="obj-2"]').evaluate((node) => node.style.display)

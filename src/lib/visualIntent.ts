@@ -27,11 +27,37 @@ export type GeometryOverride = {
   type: 'circle'
 }
 
+export type SyntheticSvgObject = {
+  kind: 'text' | 'rect' | 'round-rect' | 'ellipse' | 'triangle' | 'diamond' | 'line' | 'arrow' | 'clone'
+  x: number
+  y: number
+  width?: number
+  height?: number
+  text?: string
+  markup?: string
+}
+
+export type AggregateMemberOverride = {
+  matrix?: Matrix6
+  hidden?: boolean
+  style?: ObjectStyle
+  styleReset?: Array<'fill' | 'stroke' | 'strokeWidth'>
+  geometry?: GeometryOverride
+  bounds?: Bounds
+}
+
 export type IntentObject = {
   id: string
   sourceIndex: number
   sourcePath?: number[]
+  sourceIndices?: number[]
+  aggregateCount?: number
+  aggregateKind?: 'data-layer' | 'detached-member'
+  aggregateOwnerId?: string
+  memberOverrides?: Record<string, AggregateMemberOverride>
+  stackOrder?: number
   sourceId?: string
+  lineageSourceIds?: string[]
   label: string
   tag: string
   matrix: Matrix6
@@ -47,6 +73,8 @@ export type IntentObject = {
   interactionRole?: 'background' | 'data' | 'text' | 'grid' | 'frame' | 'other'
   textContent?: string
   textMode?: 'text' | 'glyph'
+  textEdited?: boolean
+  synthetic?: SyntheticSvgObject
 }
 
 export type IntentEditAction =
@@ -56,13 +84,19 @@ export type IntentEditAction =
   | 'distribute'
   | 'group'
   | 'ungroup'
+  | 'split-series'
   | 'hide'
   | 'show'
   | 'lock'
   | 'unlock'
   | 'z-order'
   | 'style'
+  | 'text'
+  | 'insert'
+  | 'duplicate'
   | 'geometry'
+  | 'drilldown'
+  | 'reattach'
   | 'template-apply'
 
 export type VisualIntentDocument = {
@@ -205,8 +239,21 @@ export function cloneObjects(objects: IntentObject[]) {
     bounds: { ...object.bounds },
     style: object.style ? { ...object.style } : undefined,
     geometry: object.geometry ? { ...object.geometry } : undefined,
+    synthetic: object.synthetic ? { ...object.synthetic } : undefined,
     identityKeys: object.identityKeys ? [...object.identityKeys] : undefined,
     sourcePath: object.sourcePath ? [...object.sourcePath] : undefined,
+    sourceIndices: object.sourceIndices ? [...object.sourceIndices] : undefined,
+    lineageSourceIds: object.lineageSourceIds ? [...object.lineageSourceIds] : undefined,
+    memberOverrides: object.memberOverrides
+      ? Object.fromEntries(Object.entries(object.memberOverrides).map(([sourceIndex, override]) => [sourceIndex, {
+          ...override,
+          matrix: override.matrix ? { ...override.matrix } : undefined,
+          style: override.style ? { ...override.style } : undefined,
+          styleReset: override.styleReset ? [...override.styleReset] : undefined,
+          geometry: override.geometry ? { ...override.geometry } : undefined,
+          bounds: override.bounds ? { ...override.bounds } : undefined,
+        }]))
+      : undefined,
   }))
 }
 
@@ -387,6 +434,7 @@ export function applyIntentSnapshot(targets: IntentObject[], sources: IntentObje
     return {
       ...target,
       matrix: { ...source.matrix },
+      stackOrder: source.stackOrder ?? target.stackOrder,
       hidden: source.hidden,
       locked: source.locked,
       groupId,
@@ -394,6 +442,9 @@ export function applyIntentSnapshot(targets: IntentObject[], sources: IntentObje
       geometry: options?.copyStyle && source.geometry ? { ...source.geometry } : target.geometry,
     }
   })
+  const existingIds = new Set(objects.map((object) => object.id))
+  const syntheticToRestore = sources.filter((source) => source.synthetic && !existingIds.has(source.id)).map((source) => cloneObjects([source])[0])
+  if (syntheticToRestore.length) objects.push(...syntheticToRestore)
   return {
     objects,
     report: {
@@ -408,8 +459,26 @@ export function applyIntentSnapshot(targets: IntentObject[], sources: IntentObje
 }
 
 export function createTemplate(name: string, intent: VisualIntentDocument, objects: IntentObject[]): VisualIntentTemplate {
-  const groupMap = new Map<string, string[]>()
+  const detachedByOwner = new Map<string, number[]>()
   objects.forEach((object) => {
+    if (object.aggregateKind !== 'detached-member' || !object.aggregateOwnerId) return
+    detachedByOwner.set(object.aggregateOwnerId, [...(detachedByOwner.get(object.aggregateOwnerId) || []), object.sourceIndex])
+  })
+  const templateObjects = objects
+    .filter((object) => object.aggregateKind !== 'detached-member')
+    .map((object) => {
+      if (object.aggregateKind !== 'data-layer') return { ...object, memberOverrides: undefined }
+      const sourceIndices = Array.from(new Set([...(object.sourceIndices || []), ...(detachedByOwner.get(object.id) || [])])).sort((a, b) => a - b)
+      return {
+        ...object,
+        sourceIndices,
+        aggregateCount: sourceIndices.length || object.aggregateCount,
+        label: sourceIndices.length ? `数据图层 · ${sourceIndices.length} 个对象` : object.label,
+        memberOverrides: undefined,
+      }
+    })
+  const groupMap = new Map<string, string[]>()
+  templateObjects.forEach((object) => {
     if (!object.groupId) return
     const members = groupMap.get(object.groupId) || []
     members.push(object.id)
@@ -420,11 +489,11 @@ export function createTemplate(name: string, intent: VisualIntentDocument, objec
     name,
     savedAt: new Date().toISOString(),
     source: intent.source,
-    objects: cloneObjects(objects),
+    objects: cloneObjects(templateObjects),
     preferences: intent.preferences,
     structure: {
       groups: Array.from(groupMap.entries()).map(([id, memberObjectIds]) => ({ id, memberObjectIds })),
-      hiddenObjectIds: objects.filter((object) => object.hidden).map((object) => object.id),
+      hiddenObjectIds: templateObjects.filter((object) => object.hidden).map((object) => object.id),
     },
   }
 }
@@ -444,6 +513,7 @@ export function applyTemplate(objects: IntentObject[], template: VisualIntentTem
     return {
       ...object,
       matrix: { ...found.source.matrix },
+      stackOrder: found.source.stackOrder ?? object.stackOrder,
       hidden: found.source.hidden,
       locked: found.source.locked,
       geometry: found.source.geometry ? { ...found.source.geometry } : object.geometry,

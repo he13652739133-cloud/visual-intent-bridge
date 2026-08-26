@@ -155,6 +155,20 @@ AutoFigure-Edit 面向科研示意图，把论文方法文本生成成可编辑 
 
 - https://github.com/ResearAI/AutoFigure-Edit
 
+### 6. Cowart / tldraw 式空间批注画布（用户提供的 2026-06 案例）
+
+用户提供的案例把 tldraw 无限画布接到 Codex：用户不再写很长的“左上角、人物头部、桌面旁边”位置描述，而是在图上直接画箭头、圈选和文字批注，再把带位置关系的标注交给 Agent。案例强调的是“指哪打哪”的空间 prompt；文章也明确提到当前响应较慢、额度消耗高，画布与 Codex MCP 偶尔不同步。
+
+它和 VIB 的目标层有交集，但实现层不同：
+
+- Cowart 更像“**批注层 → Agent 理解空间意图 → 重新生成/修改结果**”；
+- VIB 当前主线是“**真实 SVG/数据对象 → 直接选择与修改 → 结构化 Intent → 源码/数据 round-trip**”；
+- Cowart 的最大启发不是替代对象编辑，而是给 VIB 增加一个未来的 **spatial annotation layer**：用户可在画布上圈一片、画箭头、写“这里太挤/这两块对齐/这组弱一点”，系统再把批注映射到真实对象、panel、series、lineage 和可执行 delta，而不是把整张截图当成黑箱 prompt。
+
+因此这条能力先记为未来交互补充，不进入 v0.1.6 当前收版范围；它应建立在现有 selection / semantic role / lineage / Vision Router 之上，而不是绕过这些结构。
+
+来源：用户提供《再也不用折腾了！Codex新插件一键改图，指哪打哪》（2026-06-28）。
+
 ---
 
 ## 三、目前最值得占的位置

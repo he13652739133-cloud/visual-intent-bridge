@@ -1,7 +1,7 @@
 import type { IntentObject } from './visualIntent'
 
 const NON_VISUAL_TAGS = new Set(['defs', 'title', 'desc', 'metadata', 'style', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'pattern', 'symbol'])
-const LEAF_VISUAL_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'image', 'foreignobject'])
+const LEAF_VISUAL_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'image', 'foreignobject', 'use'])
 
 export type EditableSvgNode = {
   node: Element
@@ -21,34 +21,19 @@ function normalized(value?: string | null) {
   return (value || '').replace(/\s+/g, ' ').trim()
 }
 
-function childIndex(node: Element) {
-  const parent = node.parentElement
-  if (!parent) return -1
-  return Array.from(parent.children).indexOf(node)
-}
-
-function pathFromRoot(node: Element, root: Element) {
-  const out: number[] = []
-  let current: Element | null = node
-  while (current && current !== root) {
-    const index = childIndex(current)
-    if (index < 0) return []
-    out.unshift(index)
-    current = current.parentElement
-  }
-  return current === root ? out : []
-}
-
 function isGlyphGroup(node: Element) {
   if (node.tagName.toLowerCase() !== 'g') return false
   const children = Array.from(node.children)
-  return children.length > 0 && children.every((child) => child.tagName.toLowerCase() === 'use')
+  return children.length > 0 && children.every((child) => {
+    if (child.tagName.toLowerCase() !== 'use') return false
+    return /^#glyph[-_]/i.test(hrefOf(child))
+  })
 }
 
 function isSingleClippedShapeGroup(node: Element) {
   if (node.tagName.toLowerCase() !== 'g' || !node.getAttribute('clip-path')) return false
   const visualChildren = Array.from(node.children).filter((child) => !NON_VISUAL_TAGS.has(child.tagName.toLowerCase()))
-  return visualChildren.length === 1 && LEAF_VISUAL_TAGS.has(visualChildren[0].tagName.toLowerCase())
+  return visualChildren.length === 1 && visualChildren[0].tagName.toLowerCase() !== 'use' && LEAF_VISUAL_TAGS.has(visualChildren[0].tagName.toLowerCase())
 }
 
 /**
@@ -61,20 +46,20 @@ function isSingleClippedShapeGroup(node: Element) {
  */
 export function collectEditableSvgNodes(root: Element): EditableSvgNode[] {
   const out: EditableSvgNode[] = []
-  const visit = (node: Element) => {
+  const visit = (node: Element, sourcePath: number[]) => {
     const tag = node.tagName.toLowerCase()
     if (NON_VISUAL_TAGS.has(tag)) return
     if (isGlyphGroup(node) || isSingleClippedShapeGroup(node)) {
-      out.push({ node, sourcePath: pathFromRoot(node, root) })
+      out.push({ node, sourcePath })
       return
     }
     if (LEAF_VISUAL_TAGS.has(tag)) {
-      out.push({ node, sourcePath: pathFromRoot(node, root) })
+      out.push({ node, sourcePath })
       return
     }
-    Array.from(node.children).forEach(visit)
+    Array.from(node.children).forEach((child, index) => visit(child, [...sourcePath, index]))
   }
-  Array.from(root.children).forEach(visit)
+  Array.from(root.children).forEach((child, index) => visit(child, [index]))
   return out
 }
 
@@ -147,6 +132,13 @@ export function identityForNode(node: Element, index: number) {
     if (points) keys.push(`${tag}:${hashString(points)}`)
   }
 
+  if (tag === 'use') {
+    const href = hrefOf(node)
+    const attrs = ['x', 'y', 'width', 'height'].map((name) => `${name}:${normalized(node.getAttribute(name))}`).join('|')
+    keys.push(`use:${href}|${hashString(attrs)}`)
+    if (href) keys.push(`use-ref:${href}`)
+  }
+
   const descendantPaths = Array.from(node.querySelectorAll('path'))
   if (descendantPaths.length) {
     const pathDs = descendantPaths.map((path) => normalized(path.getAttribute('d'))).filter(Boolean)
@@ -172,7 +164,7 @@ export function identityForNode(node: Element, index: number) {
   else if (tag === 'path') semanticRole = '路径图形'
   else if (tag === 'rect') semanticRole = '矩形'
   else if (tag === 'line' || tag === 'polyline') semanticRole = '线条'
-  else if (tag === 'circle' || tag === 'ellipse') semanticRole = '数据点 / 圆形'
+  else if (tag === 'circle' || tag === 'ellipse' || tag === 'use') semanticRole = '数据点 / 标记'
   else if (tag === 'text') semanticRole = '文字 / 标签'
 
   return { identityKeys: Array.from(new Set(keys)), semanticRole }

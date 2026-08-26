@@ -68,6 +68,20 @@ is_identity <- function(m) {
   ))
 }
 
+apply_text_content <- function(node, object) {
+  if (!isTRUE(object$textEdited) || is.null(object$textContent) || !identical(object$textMode, "text")) return(invisible(NULL))
+  node_name <- tolower(xml_name(node))
+  target <- NULL
+  if (node_name == "text") {
+    target <- node
+  } else {
+    text_nodes <- xml_find_all(node, ".//*[local-name()='text']")
+    if (length(text_nodes) == 1) target <- text_nodes[[1]]
+  }
+  if (!is.null(target)) xml_text(target) <- as.character(object$textContent)
+  invisible(NULL)
+}
+
 apply_style <- function(node, style) {
   if (is.null(style)) return(invisible(NULL))
 
@@ -169,9 +183,76 @@ apply_layout <- function(node, object) {
   if (isTRUE(object$locked)) xml_attr(node, "data-vib-locked") <- "true"
   if (!is.null(object$groupId)) xml_attr(node, "data-vib-group") <- object$groupId
   apply_geometry(node, object$geometry, object$bounds)
+  apply_text_content(node, object)
   apply_style(node, object$style)
   xml_attr(node, "data-vib-object") <- object$id %||% ""
   TRUE
+}
+
+create_synthetic_node <- function(root, object) {
+  spec <- object$synthetic
+  if (is.null(spec) || is.null(spec$kind)) return(NULL)
+  kind <- as.character(spec$kind)
+  x <- as.numeric(spec$x %||% 0)
+  y <- as.numeric(spec$y %||% 0)
+  width <- as.numeric(spec$width %||% 120)
+  height <- as.numeric(spec$height %||% 70)
+  if (identical(kind, "text")) {
+    node <- xml_add_child(root, "text", as.character(object$textContent %||% spec$text %||% "文本"))
+    xml_attr(node, "x") <- as.character(x)
+    xml_attr(node, "y") <- as.character(y)
+    return(node)
+  }
+  if (identical(kind, "line")) {
+    node <- xml_add_child(root, "line")
+    xml_attr(node, "x1") <- as.character(x); xml_attr(node, "y1") <- as.character(y)
+    xml_attr(node, "x2") <- as.character(x + width); xml_attr(node, "y2") <- as.character(y + height)
+    return(node)
+  }
+  if (identical(kind, "arrow")) {
+    node <- xml_add_child(root, "path")
+    x2 <- x + width; y2 <- y + height
+    angle <- atan2(y2 - y, x2 - x)
+    head <- max(8, min(18, sqrt((x2 - x)^2 + (y2 - y)^2) * 0.12))
+    left_x <- x2 - head * cos(angle - pi / 6); left_y <- y2 - head * sin(angle - pi / 6)
+    right_x <- x2 - head * cos(angle + pi / 6); right_y <- y2 - head * sin(angle + pi / 6)
+    xml_attr(node, "d") <- paste("M", x, y, "L", x2, y2, "M", x2, y2, "L", left_x, left_y, "M", x2, y2, "L", right_x, right_y)
+    return(node)
+  }
+
+  group <- xml_add_child(root, "g")
+  xml_attr(group, "data-vib-shape-with-text") <- "true"
+  if (kind %in% c("rect", "round-rect")) {
+    shape <- xml_add_child(group, "rect")
+    xml_attr(shape, "x") <- as.character(x); xml_attr(shape, "y") <- as.character(y)
+    xml_attr(shape, "width") <- as.character(width); xml_attr(shape, "height") <- as.character(height)
+    if (identical(kind, "round-rect")) {
+      radius <- min(width, height) * 0.18
+      xml_attr(shape, "rx") <- as.character(radius); xml_attr(shape, "ry") <- as.character(radius)
+    }
+  } else if (identical(kind, "ellipse")) {
+    shape <- xml_add_child(group, "ellipse")
+    xml_attr(shape, "cx") <- as.character(x + width / 2); xml_attr(shape, "cy") <- as.character(y + height / 2)
+    xml_attr(shape, "rx") <- as.character(width / 2); xml_attr(shape, "ry") <- as.character(height / 2)
+  } else if (kind %in% c("triangle", "diamond")) {
+    shape <- xml_add_child(group, "polygon")
+    points <- if (identical(kind, "triangle")) {
+      paste0(x + width / 2, ",", y, " ", x + width, ",", y + height, " ", x, ",", y + height)
+    } else {
+      paste0(x + width / 2, ",", y, " ", x + width, ",", y + height / 2, " ", x + width / 2, ",", y + height, " ", x, ",", y + height / 2)
+    }
+    xml_attr(shape, "points") <- points
+  } else {
+    xml_remove(group)
+    return(NULL)
+  }
+  label <- xml_add_child(group, "text", as.character(object$textContent %||% spec$text %||% ""))
+  xml_attr(label, "x") <- as.character(x + width / 2)
+  xml_attr(label, "y") <- as.character(y + height / 2)
+  xml_attr(label, "text-anchor") <- "middle"
+  xml_attr(label, "dominant-baseline") <- "middle"
+  xml_attr(label, "data-vib-shape-text") <- "true"
+  group
 }
 
 doc <- read_xml(source_svg, options = "HUGE")
@@ -189,6 +270,7 @@ for (object in intent$objects) {
       node <- visual[[source_index]]
     }
   }
+  if (is.null(node) && !is.null(object$synthetic)) node <- create_synthetic_node(root, object)
   if (is.null(node)) {
     unmatched <- c(unmatched, object$id %||% "<unknown>")
     next

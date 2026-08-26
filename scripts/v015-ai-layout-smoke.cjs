@@ -51,6 +51,7 @@ async function main() {
   await clickObject(page, 'obj-2')
   await clickObject(page, 'obj-3', true)
   await clickObject(page, 'obj-4', true)
+  await page.locator('.selection-toolbar-trigger').hover()
   await page.locator('.selection-toolbar').getByRole('button', { name: '问 AI' }).click()
   await page.locator('.prompt-box textarea').fill('这三个帮我左对齐、纵向等距、置顶并组合')
   await page.locator('.prompt-box button').click()

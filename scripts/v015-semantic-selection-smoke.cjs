@@ -40,7 +40,7 @@ async function main() {
 
   const series = page.locator('[data-vib-semantic-group="data-series-1"]')
   const seriesCount = await series.count()
-  const target = page.locator('[data-vib-object="obj-1"] [data-vib-hit-proxy="true"]')
+  const target = page.locator('[data-vib-hit-target="obj-1"] > *')
   const box = await target.boundingBox()
   if (!box) throw new Error('line hit proxy missing')
   const hitBefore = await page.evaluate(({ x, y }) => {
@@ -48,8 +48,8 @@ async function main() {
     return node ? {
       tag: node.tagName,
       cls: node.getAttribute('class'),
-      proxy: node.getAttribute('data-vib-hit-proxy'),
-      object: node.closest?.('[data-vib-object]')?.getAttribute('data-vib-object') || null,
+      proxy: node.closest?.('[data-vib-hit-proxy]')?.getAttribute('data-vib-hit-proxy') || null,
+      object: node.closest?.('[data-vib-hit-target]')?.getAttribute('data-vib-hit-target') || node.closest?.('[data-vib-object]')?.getAttribute('data-vib-object') || null,
     } : null
   }, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
@@ -75,6 +75,7 @@ async function main() {
   await page.mouse.click(titleBox.x + titleBox.width / 2, titleBox.y + titleBox.height / 2)
   console.log('selected after title click:', await page.locator('[data-vib-object][data-selected="true"]').allTextContents())
   console.log('step: title clicked')
+  await page.locator('.selection-toolbar-trigger').hover()
   await page.locator('.selection-toolbar').getByRole('button', { name: '问 AI' }).click()
   console.log('step: ai opened')
   await page.locator('.prompt-box textarea').fill('把这个标题改成红色')

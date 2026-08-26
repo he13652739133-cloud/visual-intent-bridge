@@ -58,8 +58,10 @@ async function main() {
   await page.waitForTimeout(120)
   const titleHidden = await title.getAttribute('data-hidden')
 
-  // First normal project save proposes and stores the preference.
+  // First normal project save proposes a non-blocking preference card; the user explicitly accepts it.
   await page.getByRole('button', { name: '保存项目' }).click()
+  await page.waitForSelector('.preference-suggestion-card', { timeout: 5000 })
+  await page.getByRole('button', { name: '保存偏好' }).click()
   await page.waitForFunction(() => (window.__preferenceWrites || []).length >= 1, null, { timeout: 5000 })
   const firstWrite = await page.evaluate(() => window.__preferenceWrites[0])
 
@@ -84,14 +86,14 @@ async function main() {
   const secondWrite = await page.evaluate(() => window.__preferenceWrites[1])
 
   // The next AI turn must receive the saved rule regardless of model provider.
-  await page.getByLabel('切换 AI 面板').click()
+  if (!(await page.locator('.prompt-box textarea').isVisible())) await page.getByLabel('切换 AI 面板').click()
   await page.locator('.prompt-box textarea').fill('再生成一张科研折线图')
   await page.locator('.prompt-box button').click()
   await page.waitForFunction(() => (window.__chatCalls || []).some((call) => String(call.messages?.[0]?.content || '').includes('科研绘图协作助手')))
   const normalCall = await page.evaluate(() => (window.__chatCalls || []).find((call) => String(call.messages?.[0]?.content || '').includes('科研绘图协作助手')))
   const combinedContext = (normalCall?.messages || []).map((m) => String(m.content || '')).join('\n')
 
-  await page.getByRole('button', { name: '偏好' }).click()
+  if (!(await page.locator('.preference-panel').isVisible().catch(() => false))) await page.getByRole('button', { name: '偏好' }).click()
   const preferencePanelText = await page.locator('.preference-panel').textContent()
 
   const firstRule = firstWrite?.rules?.find((rule) => String(rule.label).includes('不放图内标题'))
@@ -106,6 +108,7 @@ async function main() {
     contextHasPreference: combinedContext.includes('科研图默认不在图内放 Figure/图号或整图标题'),
     systemHasDefaultNoTitle: combinedContext.includes('默认不要在图内写“图1 / Figure 1 / Line Plot / 整图标题”'),
     preferencePanelText,
+    blockingPreferenceConfirmRemoved: await page.locator('.preference-suggestion-card').count() === 0,
   }
   result.passed = Boolean(
     titleHidden === 'true' &&
@@ -114,7 +117,8 @@ async function main() {
     writesAfterDuplicateSave === 1 &&
     secondRule.confidence > firstRule.confidence &&
     result.contextHasPreference && result.systemHasDefaultNoTitle &&
-    preferencePanelText?.includes('科研图不放图内标题') && preferencePanelText?.includes('84%')
+    preferencePanelText?.includes('科研图不放图内标题') && preferencePanelText?.includes('84%') &&
+    result.blockingPreferenceConfirmRemoved
   )
   console.log(JSON.stringify(result, null, 2))
   await browser.close()
